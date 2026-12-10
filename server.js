@@ -154,6 +154,7 @@ async function initDatabase() {
        passwordHash VARCHAR(255) NOT NULL,
        role VARCHAR(40) DEFAULT 'customer',
        status VARCHAR(40) DEFAULT 'active',
+       sellerId INT NULL,
        createdAt DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
      ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
@@ -246,6 +247,11 @@ async function initDatabase() {
    `;
 
    await connection.query(schema);
+   // Backward-compatible migration for databases created before seller account linking.
+   try { await connection.query('ALTER TABLE users ADD COLUMN sellerId INT NULL'); }
+   catch (migrationError) {
+     if (!/duplicate column|already exists/i.test(String(migrationError.message || ''))) throw migrationError;
+   }
    for (const product of catalogueProducts) {
      await connection.execute(
        'INSERT IGNORE INTO catalogue_inventory (productId, stock) VALUES (?, ?)',
@@ -509,31 +515,32 @@ app.get('/api/users', async (req, res) => {
  }
 });
 
-app.post('/api/seller/apply', async (req, res) => {
+app.post('/api/seller/apply', requireAuth, async (req, res) => {
  try {
-   const payload = req.body || {};
-   const name = String(payload.name || payload.storeName || '').trim();
-   const email = String(payload.email || '').trim().toLowerCase();
-   const phone = String(payload.phone || '').trim();
-   const country = String(payload.country || '').trim();
+   if (req.auth.role !== 'customer') return res.status(403).json({ success: false, message: 'Only customer accounts can apply to become sellers.' });
+   const name = String(req.body?.name || req.body?.storeName || '').trim();
+   const email = String(req.auth.email || '').trim().toLowerCase();
+   const phone = String(req.body?.phone || req.auth.phone || '').trim();
+   const country = String(req.body?.country || 'Saudi Arabia').trim();
+   const businessType = String(req.body?.businessType || 'general').trim();
+   if (!name || !email) return res.status(400).json({ success: false, message: 'Store name and a verified account email are required.' });
 
-   if (!name || !email) {
-     return res.status(400).json({ success: false, message: 'Seller name and email are required.' });
+   if (mysqlPool) {
+     const [existing] = await mysqlPool.execute(
+       "SELECT id FROM seller_applications WHERE email = ? AND status IN ('pending', 'approved') LIMIT 1", [email]
+     );
+     if (existing.length) return res.status(409).json({ success: false, message: 'A seller application already exists for this account.' });
+     const [result] = await mysqlPool.execute(
+       'INSERT INTO seller_applications (name, email, phone, country, businessType, status, approved, createdAt) VALUES (?, ?, ?, ?, ?, ?, FALSE, NOW())',
+       [name, email, phone, country, businessType, 'pending']
+     );
+     return res.status(201).json({ success: true, application: { id: result.insertId, name, email, phone, country, businessType, status: 'pending', approved: false }, message: 'Seller application submitted successfully.' });
    }
 
-   const application = {
-     id: `seller-app-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
-     name,
-     email,
-     phone,
-     country,
-     businessType: payload.businessType || 'general',
-     status: 'pending',
-     approved: false,
-     createdAt: new Date().toISOString()
-   };
-
    const store = readStore();
+   const duplicate = (store.sellerApplications || []).some((item) => String(item.email).toLowerCase() === email && ['pending', 'approved'].includes(String(item.status).toLowerCase()));
+   if (duplicate) return res.status(409).json({ success: false, message: 'A seller application already exists for this account.' });
+   const application = { id: `seller-app-${crypto.randomUUID()}`, name, email, phone, country, businessType, status: 'pending', approved: false, createdAt: new Date().toISOString() };
    store.sellerApplications = [application, ...(store.sellerApplications || [])];
    writeStore(store);
    return res.status(201).json({ success: true, application, message: 'Seller application submitted successfully.' });
@@ -544,8 +551,11 @@ app.post('/api/seller/apply', async (req, res) => {
 
 app.get('/api/seller/applications', async (req, res) => {
  try {
-   const store = readStore();
-   return res.json(store.sellerApplications || []);
+   if (mysqlPool) {
+     const [rows] = await mysqlPool.query('SELECT * FROM seller_applications ORDER BY createdAt DESC');
+     return res.json(rows);
+   }
+   return res.json(readStore().sellerApplications || []);
  } catch (error) {
    return res.status(500).json({ success: false, message: 'Unable to load seller applications.', error: error.message });
  }
@@ -554,32 +564,47 @@ app.get('/api/seller/applications', async (req, res) => {
 app.post('/api/seller/applications/:id/approve', async (req, res) => {
  try {
    const { id } = req.params;
+   if (mysqlPool) {
+     const connection = await mysqlPool.getConnection();
+     try {
+       await connection.beginTransaction();
+       const [apps] = await connection.execute('SELECT * FROM seller_applications WHERE id = ? FOR UPDATE', [id]);
+       if (!apps.length) { await connection.rollback(); return res.status(404).json({ success: false, message: 'Seller application not found.' }); }
+       const application = apps[0];
+       if (String(application.status).toLowerCase() === 'approved') { await connection.rollback(); return res.status(409).json({ success: false, message: 'Seller application is already approved.' }); }
+       const [users] = await connection.execute('SELECT id, role FROM users WHERE email = ? LIMIT 1 FOR UPDATE', [String(application.email).toLowerCase()]);
+       if (!users.length) { await connection.rollback(); return res.status(409).json({ success: false, message: 'The applicant must create a customer account before approval.' }); }
+       const [existingSeller] = await connection.execute('SELECT id FROM sellers WHERE email = ? LIMIT 1', [application.email]);
+       let sellerId;
+       if (existingSeller.length) sellerId = existingSeller[0].id;
+       else {
+         const [created] = await connection.execute(
+           'INSERT INTO sellers (name, email, phone, status, commissionRate, createdAt) VALUES (?, ?, ?, ?, ?, NOW())',
+           [application.name, application.email, application.phone || '', 'active', 10]
+         );
+         sellerId = created.insertId;
+       }
+       await connection.execute("UPDATE users SET role = 'seller', sellerId = ? WHERE id = ?", [sellerId, users[0].id]);
+       await connection.execute("UPDATE seller_applications SET status = 'approved', approved = TRUE WHERE id = ?", [id]);
+       await connection.commit();
+       return res.json({ success: true, seller: { id: sellerId, name: application.name, email: application.email, phone: application.phone, status: 'active', commissionRate: 10 }, message: 'Seller approved. Ask the seller to sign in again to refresh their permissions.' });
+     } catch (error) { await connection.rollback(); throw error; }
+     finally { connection.release(); }
+   }
    const store = readStore();
    const application = (store.sellerApplications || []).find((item) => String(item.id) === String(id));
-
-   if (!application) {
-     return res.status(404).json({ success: false, message: 'Seller application not found.' });
+   if (!application) return res.status(404).json({ success: false, message: 'Seller application not found.' });
+   const user = (store.users || []).find((item) => String(item.email || '').toLowerCase() === String(application.email).toLowerCase());
+   if (!user) return res.status(409).json({ success: false, message: 'The applicant must create a customer account before approval.' });
+   let seller = (store.sellers || []).find((item) => String(item.email || '').toLowerCase() === String(application.email).toLowerCase());
+   if (!seller) {
+     seller = { id: `seller-${crypto.randomUUID()}`, name: application.name, email: application.email, phone: application.phone, status: 'active', commissionRate: 10, createdAt: new Date().toISOString() };
+     store.sellers = [seller, ...(store.sellers || [])];
    }
-
-   application.status = 'approved';
-   application.approved = true;
-   application.approvedAt = new Date().toISOString();
-
-   const seller = {
-     id: `seller-${Date.now()}`,
-     name: application.name,
-     email: application.email,
-     phone: application.phone,
-     status: 'active',
-     commissionRate: 10,
-     createdAt: new Date().toISOString()
-   };
-
-   store.sellerApplications = (store.sellerApplications || []).map((item) => String(item.id) === String(id) ? application : item);
-   store.sellers = [seller, ...(store.sellers || [])];
+   user.role = 'seller'; user.sellerId = seller.id;
+   application.status = 'approved'; application.approved = true; application.approvedAt = new Date().toISOString();
    writeStore(store);
-
-   return res.json({ success: true, seller, application, message: 'Seller approved successfully.' });
+   return res.json({ success: true, seller, application, message: 'Seller approved. Ask the seller to sign in again to refresh their permissions.' });
  } catch (error) {
    return res.status(500).json({ success: false, message: 'Unable to approve seller.', error: error.message });
  }
