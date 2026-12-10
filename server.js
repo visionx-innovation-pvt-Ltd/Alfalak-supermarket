@@ -37,20 +37,32 @@ const dbConfig = {
 };
 
 let mysqlPool = null;
-const activeSessions = new Map();
 const SESSION_TTL_MS = 8 * 60 * 60 * 1000;
+const SESSION_SECRET = process.env.SESSION_SECRET || (process.env.NODE_ENV === 'production' ? '' : crypto.randomBytes(32).toString('hex'));
 function readCookie(req, name) {
   const entry = String(req.headers.cookie || '').split(';').map((part) => part.trim()).find((part) => part.startsWith(`${name}=`));
   return entry ? decodeURIComponent(entry.slice(name.length + 1)) : '';
 }
+function signSession(payload) {
+  const body = Buffer.from(JSON.stringify(payload)).toString('base64url');
+  const signature = crypto.createHmac('sha256', SESSION_SECRET).update(body).digest('base64url');
+  return `${body}.${signature}`;
+}
+function verifySession(token) {
+  try {
+    if (!SESSION_SECRET || !token) return null;
+    const [body, signature] = token.split('.');
+    if (!body || !signature) return null;
+    const expected = crypto.createHmac('sha256', SESSION_SECRET).update(body).digest();
+    const supplied = Buffer.from(signature, 'base64url');
+    if (expected.length !== supplied.length || !crypto.timingSafeEqual(expected, supplied)) return null;
+    const session = JSON.parse(Buffer.from(body, 'base64url').toString('utf8'));
+    return session.exp > Date.now() ? session : null;
+  } catch (_) { return null; }
+}
 function requireAuth(req, res, next) {
-  const token = readCookie(req, 'alfalak_session');
-  const session = token ? activeSessions.get(token) : null;
-  if (!session || session.expiresAt < Date.now()) {
-    if (token) activeSessions.delete(token);
-    return res.status(401).json({ success: false, message: 'Please sign in to continue.' });
-  }
-  session.expiresAt = Date.now() + SESSION_TTL_MS;
+  const session = verifySession(readCookie(req, 'alfalak_session'));
+  if (!session) return res.status(401).json({ success: false, message: 'Please sign in to continue.' });
   req.auth = session;
   next();
 }
@@ -447,8 +459,7 @@ app.post('/api/login', async (req, res) => {
    if (String(safeUser.email || '').toLowerCase() === 'admin@alfalak.com') {
      safeUser.role = 'admin';
    }
-   const token = crypto.randomBytes(32).toString('hex');
-   activeSessions.set(token, { userId: safeUser.id, role: safeUser.role || 'customer', sellerId: safeUser.sellerId || '', email: safeUser.email || '', phone: safeUser.phone || '', expiresAt: Date.now() + SESSION_TTL_MS });
+   const token = signSession({ userId: safeUser.id, role: safeUser.role || 'customer', sellerId: safeUser.sellerId || '', email: safeUser.email || '', phone: safeUser.phone || '', exp: Date.now() + SESSION_TTL_MS });
    const secure = process.env.NODE_ENV === 'production' ? '; Secure' : '';
    res.setHeader('Set-Cookie', `alfalak_session=${encodeURIComponent(token)}; HttpOnly; SameSite=Lax; Path=/; Max-Age=${Math.floor(SESSION_TTL_MS / 1000)}${secure}`);
    return res.json({ success: true, user: safeUser, message: 'Login successful.' });
@@ -458,9 +469,8 @@ app.post('/api/login', async (req, res) => {
 });
 
 app.post('/api/logout', (req, res) => {
-  const token = readCookie(req, 'alfalak_session');
-  if (token) activeSessions.delete(token);
-  res.setHeader('Set-Cookie', 'alfalak_session=; HttpOnly; SameSite=Lax; Path=/; Max-Age=0');
+  const secure = process.env.NODE_ENV === 'production' ? '; Secure' : '';
+  res.setHeader('Set-Cookie', `alfalak_session=; HttpOnly; SameSite=Lax; Path=/; Max-Age=0${secure}`);
   return res.json({ success: true, message: 'Signed out.' });
 });
 
@@ -1112,6 +1122,7 @@ const port = process.env.PORT || 3000;
 (async () => {
   await initDatabase();
   if (process.env.NODE_ENV === 'production' && !mysqlPool) throw new Error('A persistent MySQL database is required in production.');
+  if (process.env.NODE_ENV === 'production' && SESSION_SECRET.length < 32) throw new Error('Set SESSION_SECRET to a random value of at least 32 characters.');
   await ensureSeedAccounts();
   app.listen(port, () => {
    console.log(`Alfalak marketplace server running at http://localhost:${port}`);
