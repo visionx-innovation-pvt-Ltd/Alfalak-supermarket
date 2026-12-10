@@ -708,11 +708,11 @@ app.post('/api/orders', async (req, res) => {
      subtotal,
      commissionAmount,
      sellerPayout,
-     orderCode: payload.orderCode || `ALF-${Date.now().toString().slice(-6)}`,
-     status: normalizeOrderStatus(payload.status || (payload.paymentMethod === 'Cash on Delivery' ? 'pending' : 'confirmed')),
+     orderCode: `ALF-${Date.now().toString().slice(-6)}`,
+     status: 'pending',
      trackingHistory: [{
-       status: normalizeOrderStatus(payload.status || (payload.paymentMethod === 'Cash on Delivery' ? 'pending' : 'confirmed')),
-       label: (payload.status || (payload.paymentMethod === 'Cash on Delivery' ? 'pending' : 'confirmed')).replace(/_/g, ' '),
+       status: 'pending',
+       label: 'pending',
        timestamp: new Date().toISOString()
      }],
      createdAt: new Date().toISOString()
