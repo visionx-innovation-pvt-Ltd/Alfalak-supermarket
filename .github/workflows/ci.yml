@@ -2,7 +2,7 @@ name: Node.js checks
 
 on:
   push:
-    branches: [main, alfalak-production-ready]
+    branches: [main, alfalak-production-ready, alfalak-launch-completion]
   pull_request:
     branches: [main]
 

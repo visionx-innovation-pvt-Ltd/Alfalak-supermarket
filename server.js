@@ -154,6 +154,7 @@ async function initDatabase() {
        passwordHash VARCHAR(255) NOT NULL,
        role VARCHAR(40) DEFAULT 'customer',
        status VARCHAR(40) DEFAULT 'active',
+       sellerId INT NULL,
        createdAt DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
      ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
@@ -176,6 +177,8 @@ async function initDatabase() {
        phone VARCHAR(50),
        status VARCHAR(40) DEFAULT 'active',
        commissionRate DECIMAL(5,2) DEFAULT 10.00,
+       country VARCHAR(100),
+       businessType VARCHAR(80) DEFAULT 'general',
        createdAt DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
      ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
  
@@ -196,6 +199,8 @@ async function initDatabase() {
      CREATE TABLE IF NOT EXISTS orders (
        id INT AUTO_INCREMENT PRIMARY KEY,
        orderCode VARCHAR(32) UNIQUE,
+       userId VARCHAR(64),
+       trackingHistory JSON,
        customerName VARCHAR(255),
        customerPhone VARCHAR(50),
        customerAddress VARCHAR(500),
@@ -246,6 +251,23 @@ async function initDatabase() {
    `;
 
    await connection.query(schema);
+   // Backward-compatible migration for databases created before seller account linking.
+   try { await connection.query('ALTER TABLE users ADD COLUMN sellerId INT NULL'); }
+   catch (migrationError) {
+     if (!/duplicate column|already exists/i.test(String(migrationError.message || ''))) throw migrationError;
+   }
+   for (const [column, definition] of [['userId', 'VARCHAR(64) NULL'], ['trackingHistory', 'JSON NULL']]) {
+     try { await connection.query(`ALTER TABLE orders ADD COLUMN ${column} ${definition}`); }
+     catch (migrationError) {
+       if (!/duplicate column|already exists/i.test(String(migrationError.message || ''))) throw migrationError;
+     }
+   }
+   for (const [column, definition] of [['country', 'VARCHAR(100) NULL'], ['businessType', "VARCHAR(80) DEFAULT 'general'"]]) {
+     try { await connection.query(`ALTER TABLE sellers ADD COLUMN ${column} ${definition}`); }
+     catch (migrationError) {
+       if (!/duplicate column|already exists/i.test(String(migrationError.message || ''))) throw migrationError;
+     }
+   }
    for (const product of catalogueProducts) {
      await connection.execute(
        'INSERT IGNORE INTO catalogue_inventory (productId, stock) VALUES (?, ?)',
@@ -343,14 +365,17 @@ app.use('/api/dashboard/summary', requireRole('admin'));
 app.use('/api/seller/applications', requireRole('admin'));
 app.use('/api/sellers', requireRole('admin'));
 app.use('/api/order-tracking', requireRole('admin'));
-app.use('/api/products', (req, res, next) => req.method === 'GET' ? next() : requireRole('admin')(req, res, next));
+app.use('/api/products', (req, res, next) => {
+  if (req.method === 'GET') return next();
+  return requireRole('admin', 'seller')(req, res, next);
+});
 app.use('/api/orders', (req, res, next) => {
   if (req.method === 'GET' && req.path.startsWith('/history/')) return requireAuth(req, res, () => {
     const requested = decodeURIComponent(req.path.slice('/history/'.length)).toLowerCase();
     if (requested !== String(req.auth.userId).toLowerCase() && requested !== String(req.auth.phone || '').toLowerCase()) return res.status(403).json({ success: false, message: 'You can only view your own orders.' });
     next();
   });
-  if (req.method === 'POST') return next();
+  if (req.method === 'POST') return requireRole('customer')(req, res, next);
   return requireRole('admin')(req, res, next);
 });
 app.use('/api/seller/:sellerId/profile', (req, res, next) => requireAuth(req, res, () => {
@@ -407,15 +432,12 @@ app.post('/api/register', async (req, res) => {
      );
 
      const user = {
-       id: result.insertId,
-       name,
-       email,
-       phone,
-       role,
-       sellerId: payload.sellerId || (role === 'seller' ? `seller-${Date.now()}` : ''),
-       status: 'active',
-       createdAt: new Date().toISOString()
+       id: result.insertId, name, email, phone, role, sellerId: '',
+       status: 'active', createdAt: new Date().toISOString()
      };
+     const token = signSession({ userId: user.id, role: user.role, sellerId: '', email: user.email, phone: user.phone, exp: Date.now() + SESSION_TTL_MS });
+     const secure = process.env.NODE_ENV === 'production' ? '; Secure' : '';
+     res.setHeader('Set-Cookie', `alfalak_session=${encodeURIComponent(token)}; HttpOnly; SameSite=Lax; Path=/; Max-Age=${Math.floor(SESSION_TTL_MS / 1000)}${secure}`);
      return res.status(201).json({ success: true, user: sanitizeUser(user), message: 'Registration successful.' });
    }
 
@@ -438,6 +460,9 @@ app.post('/api/register', async (req, res) => {
    };
    store.users = [user, ...(store.users || [])];
    writeStore(store);
+   const token = signSession({ userId: user.id, role: user.role, sellerId: '', email: user.email, phone: user.phone, exp: Date.now() + SESSION_TTL_MS });
+   const secure = process.env.NODE_ENV === 'production' ? '; Secure' : '';
+   res.setHeader('Set-Cookie', `alfalak_session=${encodeURIComponent(token)}; HttpOnly; SameSite=Lax; Path=/; Max-Age=${Math.floor(SESSION_TTL_MS / 1000)}${secure}`);
    return res.status(201).json({ success: true, user: sanitizeUser(user), message: 'Registration successful.' });
  } catch (error) {
    return res.status(500).json({ success: false, message: 'Unable to complete registration.', error: error.message });
@@ -506,31 +531,32 @@ app.get('/api/users', async (req, res) => {
  }
 });
 
-app.post('/api/seller/apply', async (req, res) => {
+app.post('/api/seller/apply', requireAuth, async (req, res) => {
  try {
-   const payload = req.body || {};
-   const name = String(payload.name || payload.storeName || '').trim();
-   const email = String(payload.email || '').trim().toLowerCase();
-   const phone = String(payload.phone || '').trim();
-   const country = String(payload.country || '').trim();
+   if (req.auth.role !== 'customer') return res.status(403).json({ success: false, message: 'Only customer accounts can apply to become sellers.' });
+   const name = String(req.body?.name || req.body?.storeName || '').trim();
+   const email = String(req.auth.email || '').trim().toLowerCase();
+   const phone = String(req.body?.phone || req.auth.phone || '').trim();
+   const country = String(req.body?.country || 'Saudi Arabia').trim();
+   const businessType = String(req.body?.businessType || 'general').trim();
+   if (!name || !email) return res.status(400).json({ success: false, message: 'Store name and a verified account email are required.' });
 
-   if (!name || !email) {
-     return res.status(400).json({ success: false, message: 'Seller name and email are required.' });
+   if (mysqlPool) {
+     const [existing] = await mysqlPool.execute(
+       "SELECT id FROM seller_applications WHERE email = ? AND status IN ('pending', 'approved') LIMIT 1", [email]
+     );
+     if (existing.length) return res.status(409).json({ success: false, message: 'A seller application already exists for this account.' });
+     const [result] = await mysqlPool.execute(
+       'INSERT INTO seller_applications (name, email, phone, country, businessType, status, approved, createdAt) VALUES (?, ?, ?, ?, ?, ?, FALSE, NOW())',
+       [name, email, phone, country, businessType, 'pending']
+     );
+     return res.status(201).json({ success: true, application: { id: result.insertId, name, email, phone, country, businessType, status: 'pending', approved: false }, message: 'Seller application submitted successfully.' });
    }
 
-   const application = {
-     id: `seller-app-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
-     name,
-     email,
-     phone,
-     country,
-     businessType: payload.businessType || 'general',
-     status: 'pending',
-     approved: false,
-     createdAt: new Date().toISOString()
-   };
-
    const store = readStore();
+   const duplicate = (store.sellerApplications || []).some((item) => String(item.email).toLowerCase() === email && ['pending', 'approved'].includes(String(item.status).toLowerCase()));
+   if (duplicate) return res.status(409).json({ success: false, message: 'A seller application already exists for this account.' });
+   const application = { id: `seller-app-${crypto.randomUUID()}`, name, email, phone, country, businessType, status: 'pending', approved: false, createdAt: new Date().toISOString() };
    store.sellerApplications = [application, ...(store.sellerApplications || [])];
    writeStore(store);
    return res.status(201).json({ success: true, application, message: 'Seller application submitted successfully.' });
@@ -541,8 +567,11 @@ app.post('/api/seller/apply', async (req, res) => {
 
 app.get('/api/seller/applications', async (req, res) => {
  try {
-   const store = readStore();
-   return res.json(store.sellerApplications || []);
+   if (mysqlPool) {
+     const [rows] = await mysqlPool.query('SELECT * FROM seller_applications ORDER BY createdAt DESC');
+     return res.json(rows);
+   }
+   return res.json(readStore().sellerApplications || []);
  } catch (error) {
    return res.status(500).json({ success: false, message: 'Unable to load seller applications.', error: error.message });
  }
@@ -551,32 +580,47 @@ app.get('/api/seller/applications', async (req, res) => {
 app.post('/api/seller/applications/:id/approve', async (req, res) => {
  try {
    const { id } = req.params;
+   if (mysqlPool) {
+     const connection = await mysqlPool.getConnection();
+     try {
+       await connection.beginTransaction();
+       const [apps] = await connection.execute('SELECT * FROM seller_applications WHERE id = ? FOR UPDATE', [id]);
+       if (!apps.length) { await connection.rollback(); return res.status(404).json({ success: false, message: 'Seller application not found.' }); }
+       const application = apps[0];
+       if (String(application.status).toLowerCase() === 'approved') { await connection.rollback(); return res.status(409).json({ success: false, message: 'Seller application is already approved.' }); }
+       const [users] = await connection.execute('SELECT id, role FROM users WHERE email = ? LIMIT 1 FOR UPDATE', [String(application.email).toLowerCase()]);
+       if (!users.length) { await connection.rollback(); return res.status(409).json({ success: false, message: 'The applicant must create a customer account before approval.' }); }
+       const [existingSeller] = await connection.execute('SELECT id FROM sellers WHERE email = ? LIMIT 1', [application.email]);
+       let sellerId;
+       if (existingSeller.length) sellerId = existingSeller[0].id;
+       else {
+         const [created] = await connection.execute(
+           'INSERT INTO sellers (name, email, phone, status, commissionRate, createdAt) VALUES (?, ?, ?, ?, ?, NOW())',
+           [application.name, application.email, application.phone || '', 'active', 10]
+         );
+         sellerId = created.insertId;
+       }
+       await connection.execute("UPDATE users SET role = 'seller', sellerId = ? WHERE id = ?", [sellerId, users[0].id]);
+       await connection.execute("UPDATE seller_applications SET status = 'approved', approved = TRUE WHERE id = ?", [id]);
+       await connection.commit();
+       return res.json({ success: true, seller: { id: sellerId, name: application.name, email: application.email, phone: application.phone, status: 'active', commissionRate: 10 }, message: 'Seller approved. Ask the seller to sign in again to refresh their permissions.' });
+     } catch (error) { await connection.rollback(); throw error; }
+     finally { connection.release(); }
+   }
    const store = readStore();
    const application = (store.sellerApplications || []).find((item) => String(item.id) === String(id));
-
-   if (!application) {
-     return res.status(404).json({ success: false, message: 'Seller application not found.' });
+   if (!application) return res.status(404).json({ success: false, message: 'Seller application not found.' });
+   const user = (store.users || []).find((item) => String(item.email || '').toLowerCase() === String(application.email).toLowerCase());
+   if (!user) return res.status(409).json({ success: false, message: 'The applicant must create a customer account before approval.' });
+   let seller = (store.sellers || []).find((item) => String(item.email || '').toLowerCase() === String(application.email).toLowerCase());
+   if (!seller) {
+     seller = { id: `seller-${crypto.randomUUID()}`, name: application.name, email: application.email, phone: application.phone, status: 'active', commissionRate: 10, createdAt: new Date().toISOString() };
+     store.sellers = [seller, ...(store.sellers || [])];
    }
-
-   application.status = 'approved';
-   application.approved = true;
-   application.approvedAt = new Date().toISOString();
-
-   const seller = {
-     id: `seller-${Date.now()}`,
-     name: application.name,
-     email: application.email,
-     phone: application.phone,
-     status: 'active',
-     commissionRate: 10,
-     createdAt: new Date().toISOString()
-   };
-
-   store.sellerApplications = (store.sellerApplications || []).map((item) => String(item.id) === String(id) ? application : item);
-   store.sellers = [seller, ...(store.sellers || [])];
+   user.role = 'seller'; user.sellerId = seller.id;
+   application.status = 'approved'; application.approved = true; application.approvedAt = new Date().toISOString();
    writeStore(store);
-
-   return res.json({ success: true, seller, application, message: 'Seller approved successfully.' });
+   return res.json({ success: true, seller, application, message: 'Seller approved. Ask the seller to sign in again to refresh their permissions.' });
  } catch (error) {
    return res.status(500).json({ success: false, message: 'Unable to approve seller.', error: error.message });
  }
@@ -621,10 +665,17 @@ app.get('/api/orders', async (req, res) => {
 app.get('/api/orders/history/:userId', async (req, res) => {
  try {
    const { userId } = req.params;
+   if (mysqlPool) {
+     const [rows] = await mysqlPool.execute(
+       'SELECT * FROM orders WHERE userId = ? OR customerPhone = ? ORDER BY createdAt DESC',
+       [userId, req.auth.phone || '']
+     );
+     return res.json(rows.map((row) => ({ ...row, items: typeof row.items === 'string' ? JSON.parse(row.items) : row.items, trackingHistory: typeof row.trackingHistory === 'string' ? JSON.parse(row.trackingHistory) : (row.trackingHistory || []) })));
+   }
    const store = readStore();
    const orders = (store.orders || []).filter((order) =>
      String(order.userId || '').toLowerCase() === String(userId).toLowerCase() ||
-     String(order.customerPhone || '').toLowerCase() === String(userId).toLowerCase()
+     String(order.customerPhone || '').toLowerCase() === String(req.auth.phone || '').toLowerCase()
    );
    return res.json(orders);
  } catch (error) {
@@ -636,6 +687,17 @@ app.patch('/api/orders/:id/status', async (req, res) => {
   try {
    const { id } = req.params;
    const newStatus = normalizeOrderStatus(req.body?.status || 'pending');
+   if (mysqlPool) {
+     const [rows] = await mysqlPool.execute('SELECT * FROM orders WHERE id = ? OR orderCode = ? LIMIT 1', [id, id]);
+     if (!rows.length) return res.status(404).json({ success: false, message: 'Order not found.' });
+     const order = rows[0];
+     let history = order.trackingHistory;
+     if (typeof history === 'string') { try { history = JSON.parse(history); } catch (_) { history = []; } }
+     history = Array.isArray(history) ? history : [];
+     history.unshift({ status: newStatus, label: newStatus.replace(/_/g, ' '), timestamp: new Date().toISOString() });
+     await mysqlPool.execute('UPDATE orders SET status = ?, trackingHistory = ? WHERE id = ?', [newStatus, JSON.stringify(history), order.id]);
+     return res.json({ success: true, order: { ...order, status: newStatus, trackingHistory: history }, message: 'Order status updated successfully.' });
+   }
    const store = readStore();
    const index = (store.orders || []).findIndex((order) => String(order.id) === String(id) || String(order.orderCode || '') === String(id));
 
@@ -663,8 +725,18 @@ app.patch('/api/orders/:id/status', async (req, res) => {
 app.get('/api/orders/:id/tracking', async (req, res) => {
   try {
    const { id } = req.params;
-   const store = readStore();
-   const order = (store.orders || []).find((entry) => String(entry.id) === String(id) || String(entry.orderCode || '') === String(id));
+   let order;
+   if (mysqlPool) {
+     const [rows] = await mysqlPool.execute('SELECT * FROM orders WHERE id = ? OR orderCode = ? LIMIT 1', [id, id]);
+     order = rows[0];
+     if (order) {
+       if (typeof order.items === 'string') { try { order.items = JSON.parse(order.items); } catch (_) { order.items = []; } }
+       if (typeof order.trackingHistory === 'string') { try { order.trackingHistory = JSON.parse(order.trackingHistory); } catch (_) { order.trackingHistory = []; } }
+     }
+   } else {
+     const store = readStore();
+     order = (store.orders || []).find((entry) => String(entry.id) === String(id) || String(entry.orderCode || '') === String(id));
+   }
    if (!order) {
      return res.status(404).json({ success: false, message: 'Order not found.' });
    }
@@ -694,151 +766,185 @@ app.get('/api/orders/:id/tracking', async (req, res) => {
 
 app.post('/api/orders', async (req, res) => {
   try {
-   const payload = req.body || {};
-   const requestedItems = Array.isArray(payload.items) ? payload.items : [];
-   if (!requestedItems.length || requestedItems.length > 50) return res.status(400).json({ success: false, message: 'Your cart is empty or contains too many items.' });
-   if (String(payload.paymentMethod || '').toLowerCase() !== 'cash on delivery') return res.status(400).json({ success: false, message: 'Only Cash on Delivery is currently available.' });
-   const items = [];
-   for (const requested of requestedItems) {
-     const product = catalogueProducts.find((entry) => String(entry.id) === String(requested.id));
-     const qty = Number(requested.qty || 1);
-     if (!product) return res.status(400).json({ success: false, message: 'A product in your cart is unavailable. Refresh the catalogue and try again.' });
-     if (!Number.isInteger(qty) || qty < 1 || qty > 50) return res.status(400).json({ success: false, message: 'Invalid product quantity.' });
-     if (!mysqlPool && Number.isFinite(Number(product.stock)) && Number(product.stock) < qty) return res.status(409).json({ success: false, message: `Not enough stock for ${product.name}.` });
-     items.push({ id: product.id, name: product.name, price: toNumber(product.price), qty, category: product.category, sellerId: 'alfalak', selectedOptions: requested.selectedOptions || {} });
-   }
-   const subtotal = Number(items.reduce((sum, item) => sum + item.price * item.qty, 0).toFixed(2));
-   // Alfalak-owned catalogue orders do not incur third-party seller commissions.
-   const commissionAmount = 0;
-   const sellerPayout = subtotal;
+    const payload = req.body || {};
+    const requestedItems = Array.isArray(payload.items) ? payload.items : [];
+    if (!requestedItems.length || requestedItems.length > 50) return res.status(400).json({ success: false, message: 'Your cart is empty or contains too many items.' });
+    if (String(payload.paymentMethod || '').toLowerCase() !== 'cash on delivery') return res.status(400).json({ success: false, message: 'Only Cash on Delivery is currently available.' });
 
-   const order = serializeOrderPayload({
-     ...payload,
-     paymentMethod: 'Cash on Delivery',
-     status: 'pending',
-     items,
-     subtotal,
-     commissionAmount,
-     sellerPayout,
-     orderCode: `ALF-${Date.now().toString().slice(-6)}`,
-     status: 'pending',
-     trackingHistory: [{
-       status: 'pending',
-       label: 'pending',
-       timestamp: new Date().toISOString()
-     }],
-     createdAt: new Date().toISOString()
-   });
+    const items = [];
+    const commissionBySeller = new Map();
+    for (const requested of requestedItems) {
+      const qty = Number(requested.qty || 1);
+      if (!Number.isInteger(qty) || qty < 1 || qty > 50) return res.status(400).json({ success: false, message: 'Invalid product quantity.' });
+      const sellerRequested = requested.sellerId !== undefined && String(requested.sellerId) !== 'alfalak';
+      if (!sellerRequested) {
+        const product = catalogueProducts.find((entry) => String(entry.id) === String(requested.id));
+        if (!product) return res.status(400).json({ success: false, message: 'An Alfalak product is unavailable. Refresh the catalogue and try again.' });
+        if (!mysqlPool && Number.isFinite(Number(product.stock)) && Number(product.stock) < qty) return res.status(409).json({ success: false, message: `Not enough stock for ${product.name}.` });
+        items.push({ id: product.id, name: product.name, price: toNumber(product.price), qty, category: product.category, sellerId: 'alfalak', selectedOptions: requested.selectedOptions || {} });
+      } else {
+        if (!mysqlPool) {
+          const store = readStore();
+          const product = (store.products || []).find((entry) => String(entry.id) === String(requested.id) && String(entry.sellerId) === String(requested.sellerId) && String(entry.status).toLowerCase() === 'published');
+          if (!product) return res.status(400).json({ success: false, message: 'A marketplace seller product is unavailable.' });
+          if (Number(product.stock) < qty) return res.status(409).json({ success: false, message: `Not enough stock for ${product.name}.` });
+          const seller = (store.sellers || []).find((entry) => String(entry.id) === String(product.sellerId));
+          const rate = Math.max(0, Math.min(100, toNumber(seller?.commissionRate, 10)));
+          items.push({ id: product.id, name: product.name, price: toNumber(product.price), qty, category: product.category, sellerId: String(product.sellerId), selectedOptions: requested.selectedOptions || {} });
+          const amount = Number((toNumber(product.price) * qty * rate / 100).toFixed(2));
+          const current = commissionBySeller.get(String(product.sellerId)) || { amount: 0, rate };
+          current.amount = Number((current.amount + amount).toFixed(2));
+          commissionBySeller.set(String(product.sellerId), current);
+        } else {
+          const [rows] = await mysqlPool.execute(
+            "SELECT p.id, p.sellerId, p.name, p.category, p.price, p.stock, s.commissionRate FROM products p JOIN sellers s ON s.id = p.sellerId WHERE p.id = ? AND p.sellerId = ? AND p.status = 'published' AND s.status = 'active' LIMIT 1",
+            [requested.id, requested.sellerId]
+          );
+          if (!rows.length) return res.status(400).json({ success: false, message: 'A marketplace seller product is unavailable.' });
+          const product = rows[0];
+          items.push({ id: product.id, name: product.name, price: toNumber(product.price), qty, category: product.category, sellerId: String(product.sellerId), selectedOptions: requested.selectedOptions || {} });
+          const rate = Math.max(0, Math.min(100, toNumber(product.commissionRate, 10)));
+          const amount = Number((toNumber(product.price) * qty * rate / 100).toFixed(2));
+          const current = commissionBySeller.get(String(product.sellerId)) || { amount: 0, rate };
+          current.amount = Number((current.amount + amount).toFixed(2));
+          commissionBySeller.set(String(product.sellerId), current);
+        }
+      }
+    }
 
-   if (mysqlPool) {
-     const connection = await mysqlPool.getConnection();
-     try {
-       await connection.beginTransaction();
-       for (const item of items) {
-         const [stockRows] = await connection.execute('SELECT stock FROM catalogue_inventory WHERE productId = ? FOR UPDATE', [String(item.id)]);
-         if (!stockRows.length || Number(stockRows[0].stock) < item.qty) {
-           await connection.rollback();
-           return res.status(409).json({ success: false, message: `Not enough stock for ${item.name}.` });
-         }
-         await connection.execute('UPDATE catalogue_inventory SET stock = stock - ? WHERE productId = ?', [item.qty, String(item.id)]);
-       }
-       await connection.execute(
-         'INSERT INTO orders (orderCode, customerName, customerPhone, customerAddress, paymentMethod, items, subtotal, commissionAmount, sellerPayout, status, createdAt) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NOW())',
-         [order.orderCode, order.customerName, order.customerPhone, order.customerAddress, order.paymentMethod, JSON.stringify(order.items), order.subtotal, order.commissionAmount, order.sellerPayout, order.status]
-       );
-       await connection.commit();
-       return res.json({ success: true, order });
-     } catch (databaseError) {
-       await connection.rollback();
-       throw databaseError;
-     } finally {
-       connection.release();
-     }
-   }
+    const subtotal = Number(items.reduce((sum, item) => sum + item.price * item.qty, 0).toFixed(2));
+    const commissionAmount = Number(Array.from(commissionBySeller.values()).reduce((sum, entry) => sum + entry.amount, 0).toFixed(2));
+    const sellerPayout = Number((subtotal - commissionAmount).toFixed(2));
+    const order = serializeOrderPayload({
+      ...payload, userId: req.auth.userId, paymentMethod: 'Cash on Delivery', status: 'pending',
+      items, subtotal, commissionAmount, sellerPayout,
+      orderCode: `ALF-${Date.now().toString().slice(-6)}`,
+      trackingHistory: [{ status: 'pending', label: 'pending', timestamp: new Date().toISOString() }],
+      createdAt: new Date().toISOString()
+    });
 
-   const store = readStore();
-   store.orders = [order, ...(store.orders || [])].slice(0, 100);
-   store.commissions = [{
-     id: `comm-${Date.now()}`,
-     sellerId: 'storefront',
-     orderId: order.id,
-     amount: order.commissionAmount,
-     rate: 10,
-     status: 'pending',
-     createdAt: new Date().toISOString()
-   }, ...(store.commissions || [])].slice(0, 100);
-   writeStore(store);
-   return res.json({ success: true, order });
+    if (mysqlPool) {
+      const connection = await mysqlPool.getConnection();
+      try {
+        await connection.beginTransaction();
+        for (const item of items) {
+          if (item.sellerId === 'alfalak') {
+            const [stockRows] = await connection.execute('SELECT stock FROM catalogue_inventory WHERE productId = ? FOR UPDATE', [String(item.id)]);
+            if (!stockRows.length || Number(stockRows[0].stock) < item.qty) {
+              await connection.rollback();
+              return res.status(409).json({ success: false, message: `Not enough stock for ${item.name}.` });
+            }
+            await connection.execute('UPDATE catalogue_inventory SET stock = stock - ? WHERE productId = ?', [item.qty, String(item.id)]);
+          } else {
+            const [stockRows] = await connection.execute(
+              "SELECT stock FROM products WHERE id = ? AND sellerId = ? AND status = 'published' FOR UPDATE",
+              [item.id, item.sellerId]
+            );
+            if (!stockRows.length || Number(stockRows[0].stock) < item.qty) {
+              await connection.rollback();
+              return res.status(409).json({ success: false, message: `Not enough stock for ${item.name}.` });
+            }
+            await connection.execute('UPDATE products SET stock = stock - ? WHERE id = ? AND sellerId = ?', [item.qty, item.id, item.sellerId]);
+          }
+        }
+        const [inserted] = await connection.execute(
+          'INSERT INTO orders (orderCode, userId, trackingHistory, customerName, customerPhone, customerAddress, paymentMethod, items, subtotal, commissionAmount, sellerPayout, status, createdAt) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NOW())',
+          [order.orderCode, String(order.userId), JSON.stringify(order.trackingHistory || []), order.customerName, order.customerPhone, order.customerAddress, order.paymentMethod, JSON.stringify(order.items), order.subtotal, order.commissionAmount, order.sellerPayout, order.status]
+        );
+        for (const [sellerId, commission] of commissionBySeller.entries()) {
+          await connection.execute(
+            "INSERT INTO commissions (sellerId, orderId, amount, rate, status, createdAt) VALUES (?, ?, ?, ?, 'pending', NOW())",
+            [sellerId, inserted.insertId, commission.amount, commission.rate]
+          );
+        }
+        await connection.commit();
+        order.id = inserted.insertId;
+        return res.status(201).json({ success: true, order });
+      } catch (databaseError) {
+        await connection.rollback();
+        throw databaseError;
+      } finally {
+        connection.release();
+      }
+    }
+
+    const store = readStore();
+    for (const item of items) {
+      if (item.sellerId !== 'alfalak') {
+        const product = (store.products || []).find((entry) => String(entry.id) === String(item.id));
+        if (product) product.stock = Math.max(0, Number(product.stock) - item.qty);
+      }
+    }
+    store.orders = [order, ...(store.orders || [])].slice(0, 100);
+    for (const [sellerId, commission] of commissionBySeller.entries()) {
+      store.commissions = [{ id: `comm-${Date.now()}-${sellerId}`, sellerId, orderId: order.id, amount: commission.amount, rate: commission.rate, status: 'pending', createdAt: new Date().toISOString() }, ...(store.commissions || [])];
+    }
+    writeStore(store);
+    return res.status(201).json({ success: true, order });
   } catch (error) {
-   res.status(500).json({ success: false, message: 'Unable to save order', error: error.message });
+    return res.status(500).json({ success: false, message: 'Unable to save order', error: error.message });
   }
 });
 
 app.get('/api/seller/:sellerId/profile', async (req, res) => {
   try {
-   const { sellerId } = req.params;
-   const store = readStore();
-   let seller = (store.sellers || []).find((entry) => String(entry.id) === String(sellerId) || String(entry.email || '').toLowerCase() === String(sellerId).toLowerCase());
-
-   if (!seller) {
-     const fallbackUser = (store.users || []).find((user) => String(user.sellerId || user.id) === String(sellerId) || String(user.email || '').toLowerCase() === String(sellerId).toLowerCase() || String(user.role || '').toLowerCase() === 'seller' && String(user.email || '').toLowerCase() === String(sellerId).toLowerCase());
-     if (fallbackUser) {
-       seller = getSeedSellerRecordFromUser(fallbackUser);
-       store.sellers = [seller, ...(store.sellers || [])];
-       writeStore(store);
-     }
-   }
-
-   if (!seller) {
-     return res.status(404).json({ success: false, message: 'Seller profile not found.' });
-   }
-   return res.json({ success: true, seller });
+    const { sellerId } = req.params;
+    let seller;
+    if (mysqlPool) {
+      const [rows] = await mysqlPool.execute(
+        'SELECT id, name, email, phone, status, commissionRate, country, businessType, createdAt FROM sellers WHERE id = ? OR LOWER(email) = LOWER(?) LIMIT 1',
+        [sellerId, sellerId]
+      );
+      seller = rows[0];
+    } else {
+      const store = readStore();
+      seller = (store.sellers || []).find((entry) => String(entry.id) === String(sellerId) || String(entry.email || '').toLowerCase() === String(sellerId).toLowerCase());
+      if (!seller) {
+        const user = (store.users || []).find((entry) => String(entry.sellerId || '') === String(sellerId) || String(entry.email || '').toLowerCase() === String(sellerId).toLowerCase());
+        if (user && user.role === 'seller') {
+          seller = getSeedSellerRecordFromUser(user);
+          store.sellers = [seller, ...(store.sellers || [])];
+          writeStore(store);
+        }
+      }
+    }
+    if (!seller) return res.status(404).json({ success: false, message: 'Seller profile not found.' });
+    return res.json({ success: true, seller });
   } catch (error) {
-   return res.status(500).json({ success: false, message: 'Unable to load seller profile.', error: error.message });
+    return res.status(500).json({ success: false, message: 'Unable to load seller profile.', error: error.message });
   }
 });
 
 app.put('/api/seller/:sellerId/profile', async (req, res) => {
   try {
-   const { sellerId } = req.params;
-   const payload = req.body || {};
-   const store = readStore();
-   const sellers = store.sellers || [];
-   let sellerIndex = sellers.findIndex((entry) => String(entry.id) === String(sellerId) || String(entry.email || '').toLowerCase() === String(sellerId).toLowerCase());
-
-   if (sellerIndex < 0) {
-     const fallbackUser = (store.users || []).find((user) => String(user.sellerId || user.id) === String(sellerId) || String(user.email || '').toLowerCase() === String(sellerId).toLowerCase());
-     if (fallbackUser) {
-       const derivedSeller = getSeedSellerRecordFromUser(fallbackUser);
-       sellers.unshift(derivedSeller);
-       store.sellers = sellers;
-       sellerIndex = 0;
-     }
-   }
-
-   if (sellerIndex < 0) {
-     return res.status(404).json({ success: false, message: 'Seller profile not found.' });
-   }
-
-   const updatedSeller = {
-     ...sellers[sellerIndex],
-     name: String(payload.name || sellers[sellerIndex].name || '').trim(),
-     email: String(payload.email || sellers[sellerIndex].email || '').trim().toLowerCase(),
-     phone: String(payload.phone || sellers[sellerIndex].phone || '').trim(),
-     country: String(payload.country || sellers[sellerIndex].country || '').trim(),
-     businessType: String(payload.businessType || sellers[sellerIndex].businessType || 'general').trim(),
-     status: sellers[sellerIndex].status || 'active'
-   };
-
-   sellers[sellerIndex] = updatedSeller;
-   store.sellers = sellers;
-   if (Array.isArray(store.users)) {
-     store.users = store.users.map((user) => String(user.email || '').toLowerCase() === String(updatedSeller.email || '').toLowerCase() ? { ...user, name: updatedSeller.name, phone: updatedSeller.phone, sellerId: updatedSeller.id } : user);
-   }
-   writeStore(store);
-   return res.json({ success: true, seller: updatedSeller, message: 'Seller profile updated successfully.' });
+    const { sellerId } = req.params;
+    const payload = req.body || {};
+    const fields = {
+      name: String(payload.name || '').trim(),
+      phone: String(payload.phone || '').trim(),
+      country: String(payload.country || '').trim(),
+      businessType: String(payload.businessType || 'general').trim()
+    };
+    if (!fields.name) return res.status(400).json({ success: false, message: 'Seller name is required.' });
+    if (mysqlPool) {
+      const [result] = await mysqlPool.execute(
+        'UPDATE sellers SET name = ?, phone = ?, country = ?, businessType = ? WHERE id = ?',
+        [fields.name, fields.phone, fields.country, fields.businessType, sellerId]
+      );
+      if (!result.affectedRows) return res.status(404).json({ success: false, message: 'Seller profile not found.' });
+      await mysqlPool.execute('UPDATE users SET name = ?, phone = ? WHERE sellerId = ?', [fields.name, fields.phone, sellerId]);
+      const [rows] = await mysqlPool.execute('SELECT id, name, email, phone, status, commissionRate, country, businessType, createdAt FROM sellers WHERE id = ?', [sellerId]);
+      return res.json({ success: true, seller: rows[0], message: 'Seller profile updated successfully.' });
+    }
+    const store = readStore();
+    const index = (store.sellers || []).findIndex((entry) => String(entry.id) === String(sellerId));
+    if (index < 0) return res.status(404).json({ success: false, message: 'Seller profile not found.' });
+    store.sellers[index] = { ...store.sellers[index], ...fields };
+    store.users = (store.users || []).map((user) => String(user.sellerId) === String(sellerId) ? { ...user, name: fields.name, phone: fields.phone } : user);
+    writeStore(store);
+    return res.json({ success: true, seller: store.sellers[index], message: 'Seller profile updated successfully.' });
   } catch (error) {
-   return res.status(500).json({ success: false, message: 'Unable to update seller profile.', error: error.message });
+    return res.status(500).json({ success: false, message: 'Unable to update seller profile.', error: error.message });
   }
 });
 
@@ -895,11 +1001,10 @@ app.post('/api/sellers', async (req, res) => {
 app.get('/api/products', async (req, res) => {
   try {
    if (mysqlPool) {
-     const [rows] = await mysqlPool.query('SELECT * FROM products ORDER BY createdAt DESC');
+     const [rows] = await mysqlPool.query("SELECT * FROM products WHERE status = 'published' ORDER BY createdAt DESC");
      return res.json(rows);
    }
-
-   return res.json((readStore().products || []));
+   return res.json((readStore().products || []).filter((product) => String(product.status || '').toLowerCase() === 'published'));
   } catch (error) {
    res.status(500).json({ success: false, message: 'Unable to load products', error: error.message });
   }
@@ -916,61 +1021,65 @@ app.get('/api/order-tracking', async (req, res) => {
 
 app.delete('/api/products/:id', async (req, res) => {
   try {
-   const { id } = req.params;
-   const store = readStore();
-   const existingProducts = store.products || [];
-   const product = existingProducts.find((item) => String(item.id) === String(id));
-
-   if (!product) {
-     return res.status(404).json({ success: false, message: 'Product not found.' });
-   }
-
-   store.products = existingProducts.filter((item) => String(item.id) !== String(id));
-   writeStore(store);
-   return res.json({ success: true, message: 'Product deleted successfully.' });
+    const { id } = req.params;
+    if (mysqlPool) {
+      const [rows] = await mysqlPool.execute('SELECT id, sellerId FROM products WHERE id = ? LIMIT 1', [id]);
+      if (!rows.length) return res.status(404).json({ success: false, message: 'Product not found.' });
+      if (req.auth.role !== 'admin' && String(rows[0].sellerId) !== String(req.auth.sellerId)) {
+        return res.status(403).json({ success: false, message: 'You can only delete your own products.' });
+      }
+      await mysqlPool.execute('DELETE FROM products WHERE id = ?', [id]);
+      return res.json({ success: true, message: 'Product deleted successfully.' });
+    }
+    const store = readStore();
+    const product = (store.products || []).find((item) => String(item.id) === String(id));
+    if (!product) return res.status(404).json({ success: false, message: 'Product not found.' });
+    if (req.auth.role !== 'admin' && String(product.sellerId) !== String(req.auth.sellerId)) {
+      return res.status(403).json({ success: false, message: 'You can only delete your own products.' });
+    }
+    store.products = (store.products || []).filter((item) => String(item.id) !== String(id));
+    writeStore(store);
+    return res.json({ success: true, message: 'Product deleted successfully.' });
   } catch (error) {
-   return res.status(500).json({ success: false, message: 'Unable to delete product.', error: error.message });
+    return res.status(500).json({ success: false, message: 'Unable to delete product.', error: error.message });
   }
 });
 
 app.post('/api/products', async (req, res) => {
   try {
-   const payload = req.body || {};
-   const name = (payload.name || '').trim();
-   const sellerId = payload.sellerId || 'marketplace';
-   if (!name) {
-     return res.status(400).json({ success: false, message: 'Product name is required.' });
-   }
-
-   const product = {
-     id: `prod-${Date.now()}`,
-     sellerId,
-     name,
-     sku: payload.sku || `SKU-${Date.now()}`,
-     category: payload.category || 'general',
-     price: toNumber(payload.price, 0),
-     stock: toNumber(payload.stock, 0),
-     image: payload.image || '',
-     status: payload.status || 'pending',
-     approved: payload.status === 'approved',
-     createdAt: new Date().toISOString()
-   };
-
-   if (mysqlPool) {
-     const [result] = await mysqlPool.execute(
-       'INSERT INTO products (sellerId, name, sku, category, price, stock, image, status, createdAt) VALUES (?, ?, ?, ?, ?, ?, ?, ?, NOW())',
-       [sellerId, product.name, product.sku, product.category, product.price, product.stock, product.image, product.status]
-     );
-     product.id = result.insertId;
-     return res.status(201).json({ success: true, product });
-   }
-
-   const store = readStore();
-   store.products = [product, ...(store.products || [])];
-   writeStore(store);
-   return res.status(201).json({ success: true, product });
+    const payload = req.body || {};
+    const name = String(payload.name || '').trim();
+    const price = toNumber(payload.price, -1);
+    const stock = toNumber(payload.stock, -1);
+    if (!name) return res.status(400).json({ success: false, message: 'Product name is required.' });
+    if (!Number.isFinite(price) || price <= 0 || !Number.isInteger(stock) || stock < 0) {
+      return res.status(400).json({ success: false, message: 'Enter a valid positive price and non-negative whole-number stock.' });
+    }
+    if (req.auth.role === 'seller' && !req.auth.sellerId) {
+      return res.status(403).json({ success: false, message: 'Your seller account is not linked to an active seller profile.' });
+    }
+    const sellerId = req.auth.role === 'admin' ? String(payload.sellerId || 'alfalak') : String(req.auth.sellerId);
+    const product = {
+      sellerId, name, sku: String(payload.sku || `SKU-${crypto.randomUUID().slice(0, 8).toUpperCase()}`),
+      category: String(payload.category || 'general'), price, stock,
+      image: String(payload.image || ''), status: req.auth.role === 'admin' ? 'published' : 'pending',
+      createdAt: new Date().toISOString()
+    };
+    if (mysqlPool) {
+      const [result] = await mysqlPool.execute(
+        'INSERT INTO products (sellerId, name, sku, category, price, stock, image, status, createdAt) VALUES (?, ?, ?, ?, ?, ?, ?, ?, NOW())',
+        [sellerId, product.name, product.sku, product.category, product.price, product.stock, product.image, product.status]
+      );
+      product.id = result.insertId;
+    } else {
+      product.id = `prod-${Date.now()}-${crypto.randomUUID().slice(0, 6)}`;
+      const store = readStore();
+      store.products = [product, ...(store.products || [])];
+      writeStore(store);
+    }
+    return res.status(201).json({ success: true, product });
   } catch (error) {
-   res.status(500).json({ success: false, message: 'Unable to create product', error: error.message });
+    return res.status(500).json({ success: false, message: 'Unable to create product', error: error.message });
   }
 });
 
@@ -1062,24 +1171,33 @@ app.get('/api/admin/dashboard', async (req, res) => {
 
 app.get('/api/seller/:sellerId/dashboard', async (req, res) => {
   try {
-   const { sellerId } = req.params;
-   const store = readStore();
-   const orders = (store.orders || []).filter((order) => String(order.sellerId || 'storefront') === String(sellerId));
-   const products = (store.products || []).filter((product) => String(product.sellerId || 'storefront') === String(sellerId));
-   const sales = orders.reduce((sum, order) => sum + Number(order.subtotal || order.totalAmount || 0), 0);
-   const payout = orders.reduce((sum, order) => sum + Number(order.sellerPayout || 0), 0);
-
-   res.json({
-     sellerId,
-     sales,
-     payout,
-     orders: orders.slice(0, 10),
-     products,
-     commissionRate: 10,
-     lastUpdated: new Date().toISOString()
-   });
+    const { sellerId } = req.params;
+    let products = [];
+    let orders = [];
+    let commissionRate = 10;
+    if (mysqlPool) {
+      const [sellerRows] = await mysqlPool.execute('SELECT id, commissionRate FROM sellers WHERE id = ? LIMIT 1', [sellerId]);
+      if (!sellerRows.length) return res.status(404).json({ success: false, message: 'Seller profile not found.' });
+      commissionRate = toNumber(sellerRows[0].commissionRate, 10);
+      const [productRows] = await mysqlPool.execute('SELECT * FROM products WHERE sellerId = ? ORDER BY createdAt DESC', [sellerId]);
+      products = productRows;
+      const [orderRows] = await mysqlPool.query('SELECT id, orderCode, items, status, createdAt FROM orders ORDER BY createdAt DESC LIMIT 500');
+      orders = orderRows.map((order) => {
+        let items = order.items;
+        if (typeof items === 'string') { try { items = JSON.parse(items); } catch (_) { items = []; } }
+        const sellerItems = (Array.isArray(items) ? items : []).filter((item) => String(item.sellerId) === String(sellerId));
+        return sellerItems.length ? { ...order, items: sellerItems, subtotal: sellerItems.reduce((sum, item) => sum + toNumber(item.price) * toNumber(item.qty), 0) } : null;
+      }).filter(Boolean);
+    } else {
+      const store = readStore();
+      orders = (store.orders || []).filter((order) => String(order.sellerId || '') === String(sellerId));
+      products = (store.products || []).filter((product) => String(product.sellerId || '') === String(sellerId));
+    }
+    const sales = orders.reduce((sum, order) => sum + toNumber(order.subtotal || 0), 0);
+    const payout = Number((sales * (1 - commissionRate / 100)).toFixed(2));
+    return res.json({ sellerId, sales, payout, orders: orders.slice(0, 10), products, commissionRate, lastUpdated: new Date().toISOString() });
   } catch (error) {
-   res.status(500).json({ success: false, message: 'Unable to load seller dashboard', error: error.message });
+    return res.status(500).json({ success: false, message: 'Unable to load seller dashboard', error: error.message });
   }
 });
 

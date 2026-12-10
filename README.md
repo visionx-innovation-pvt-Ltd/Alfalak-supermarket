@@ -68,4 +68,16 @@ Visa/Mada labels in the interface are not proof of a connected payment gateway. 
 
 ## Repository workflow
 
-Production changes are being prepared on the `alfalak-production-ready` branch for review. The existing `main` branch is not overwritten by this work.
+Production changes are being prepared on the `alfalak-launch-completion` branch and tracked in [draft PR #3](https://github.com/visionx-innovation-pvt-Ltd/Alfalak-supermarket/pull/3). The existing `main` branch is not overwritten by this work.
+
+
+## Current completion branch notes
+
+- New public registrations are customer-only and receive a server-side HttpOnly session cookie.
+- Seller applications require an authenticated customer account. Admin approval creates/links the seller profile and upgrades that account to the seller role.
+- Seller product create/delete operations enforce seller ownership; unapproved seller products are hidden from the public products API.
+- Seller profile/dashboard and customer order history/tracking have MySQL-backed paths.
+- COD checkout accepts Alfalak catalogue items and published marketplace seller items. Seller stock is reserved transactionally and seller commission entries are recorded.
+- Third-party seller products must be submitted with their seller ID in the cart item payload. The storefront integration for marketplace discovery/cart is still being completed.
+
+Do not merge or deploy this branch until automated tests, MySQL integration checks, hybrid storefront/cart integration, delivery/tax policy decisions, hosting setup, and live smoke tests are complete.
