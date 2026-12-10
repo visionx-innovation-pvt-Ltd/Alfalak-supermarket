@@ -704,7 +704,7 @@ app.post('/api/orders', async (req, res) => {
      const qty = Number(requested.qty || 1);
      if (!product) return res.status(400).json({ success: false, message: 'A product in your cart is unavailable. Refresh the catalogue and try again.' });
      if (!Number.isInteger(qty) || qty < 1 || qty > 50) return res.status(400).json({ success: false, message: 'Invalid product quantity.' });
-     if (Number.isFinite(Number(product.stock)) && Number(product.stock) < qty) return res.status(409).json({ success: false, message: `Not enough stock for ${product.name}.` });
+     if (!mysqlPool && Number.isFinite(Number(product.stock)) && Number(product.stock) < qty) return res.status(409).json({ success: false, message: `Not enough stock for ${product.name}.` });
      items.push({ id: product.id, name: product.name, price: toNumber(product.price), qty, category: product.category, sellerId: 'alfalak', selectedOptions: requested.selectedOptions || {} });
    }
    const subtotal = Number(items.reduce((sum, item) => sum + item.price * item.qty, 0).toFixed(2));
@@ -731,21 +731,29 @@ app.post('/api/orders', async (req, res) => {
    });
 
    if (mysqlPool) {
-     await mysqlPool.execute(
-       'INSERT INTO orders (orderCode, customerName, customerPhone, customerAddress, paymentMethod, items, subtotal, commissionAmount, sellerPayout, status, createdAt) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NOW())',
-       [order.orderCode, order.customerName, order.customerPhone, order.customerAddress, order.paymentMethod, JSON.stringify(order.items), order.subtotal, order.commissionAmount, order.sellerPayout, order.status]
-     );
-
-     const [sellerRows] = await mysqlPool.query('SELECT id, commissionRate FROM sellers LIMIT 1');
-     if (sellerRows && sellerRows.length) {
-       const seller = sellerRows[0];
-       await mysqlPool.execute(
-         'INSERT INTO commissions (sellerId, orderId, amount, rate, status, createdAt) VALUES (?, ?, ?, ?, ?, NOW())',
-         [seller.id, 0, order.commissionAmount, seller.commissionRate || 10, 'pending']
+     const connection = await mysqlPool.getConnection();
+     try {
+       await connection.beginTransaction();
+       for (const item of items) {
+         const [stockRows] = await connection.execute('SELECT stock FROM catalogue_inventory WHERE productId = ? FOR UPDATE', [String(item.id)]);
+         if (!stockRows.length || Number(stockRows[0].stock) < item.qty) {
+           await connection.rollback();
+           return res.status(409).json({ success: false, message: `Not enough stock for ${item.name}.` });
+         }
+         await connection.execute('UPDATE catalogue_inventory SET stock = stock - ? WHERE productId = ?', [item.qty, String(item.id)]);
+       }
+       await connection.execute(
+         'INSERT INTO orders (orderCode, customerName, customerPhone, customerAddress, paymentMethod, items, subtotal, commissionAmount, sellerPayout, status, createdAt) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NOW())',
+         [order.orderCode, order.customerName, order.customerPhone, order.customerAddress, order.paymentMethod, JSON.stringify(order.items), order.subtotal, order.commissionAmount, order.sellerPayout, order.status]
        );
+       await connection.commit();
+       return res.json({ success: true, order });
+     } catch (databaseError) {
+       await connection.rollback();
+       throw databaseError;
+     } finally {
+       connection.release();
      }
-
-     return res.json({ success: true, order });
    }
 
    const store = readStore();
