@@ -2336,7 +2336,12 @@ function applyUserState(user) {
   }
 }
 
-function logoutUser() {
+async function logoutUser() {
+  try {
+    await fetch('/api/logout', { method: 'POST', credentials: 'same-origin' });
+  } catch (error) {
+    console.warn('Server sign-out could not be confirmed:', error);
+  }
   localStorage.removeItem('alfalak_user');
   const accountBtn = document.querySelector('.nav-btn.user-btn');
   if (accountBtn) {
