@@ -237,9 +237,21 @@ async function initDatabase() {
        status VARCHAR(40) DEFAULT 'received',
        createdAt DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
      ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+     CREATE TABLE IF NOT EXISTS catalogue_inventory (
+       productId VARCHAR(64) PRIMARY KEY,
+       stock INT NOT NULL DEFAULT 0,
+       updatedAt DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
+     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
    `;
 
    await connection.query(schema);
+   for (const product of catalogueProducts) {
+     await connection.execute(
+       'INSERT IGNORE INTO catalogue_inventory (productId, stock) VALUES (?, ?)',
+       [String(product.id), Math.max(0, toNumber(product.stock, 0))]
+     );
+   }
    connection.release();
    console.log('MySQL marketplace tables ready.');
    return mysqlPool;
