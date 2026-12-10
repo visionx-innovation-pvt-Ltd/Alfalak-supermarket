@@ -311,7 +311,7 @@ function getUserSearchValue(payload) {
 }
 
 const allowedOrigins = String(process.env.ALLOWED_ORIGINS || '').split(',').map((value) => value.trim()).filter(Boolean);
-app.use(cors({ origin: (origin, callback) => (!origin || !allowedOrigins.length || allowedOrigins.includes(origin)) ? callback(null, true) : callback(new Error('Origin not allowed by CORS.')), credentials: true }));
+if (allowedOrigins.length) app.use(cors({ origin: allowedOrigins, credentials: true }));
 app.use(express.json({ limit: '2mb' }));
 app.use('/api/users', requireRole('admin'));
 app.use('/api/admin', requireRole('admin'));
