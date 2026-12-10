@@ -199,6 +199,8 @@ async function initDatabase() {
      CREATE TABLE IF NOT EXISTS orders (
        id INT AUTO_INCREMENT PRIMARY KEY,
        orderCode VARCHAR(32) UNIQUE,
+       userId VARCHAR(64),
+       trackingHistory JSON,
        customerName VARCHAR(255),
        customerPhone VARCHAR(50),
        customerAddress VARCHAR(500),
@@ -253,6 +255,12 @@ async function initDatabase() {
    try { await connection.query('ALTER TABLE users ADD COLUMN sellerId INT NULL'); }
    catch (migrationError) {
      if (!/duplicate column|already exists/i.test(String(migrationError.message || ''))) throw migrationError;
+   }
+   for (const [column, definition] of [['userId', 'VARCHAR(64) NULL'], ['trackingHistory', 'JSON NULL']]) {
+     try { await connection.query(`ALTER TABLE orders ADD COLUMN ${column} ${definition}`); }
+     catch (migrationError) {
+       if (!/duplicate column|already exists/i.test(String(migrationError.message || ''))) throw migrationError;
+     }
    }
    for (const [column, definition] of [['country', 'VARCHAR(100) NULL'], ['businessType', "VARCHAR(80) DEFAULT 'general'"]]) {
      try { await connection.query(`ALTER TABLE sellers ADD COLUMN ${column} ${definition}`); }
@@ -367,7 +375,7 @@ app.use('/api/orders', (req, res, next) => {
     if (requested !== String(req.auth.userId).toLowerCase() && requested !== String(req.auth.phone || '').toLowerCase()) return res.status(403).json({ success: false, message: 'You can only view your own orders.' });
     next();
   });
-  if (req.method === 'POST') return next();
+  if (req.method === 'POST') return requireRole('customer')(req, res, next);
   return requireRole('admin')(req, res, next);
 });
 app.use('/api/seller/:sellerId/profile', (req, res, next) => requireAuth(req, res, () => {
@@ -657,10 +665,17 @@ app.get('/api/orders', async (req, res) => {
 app.get('/api/orders/history/:userId', async (req, res) => {
  try {
    const { userId } = req.params;
+   if (mysqlPool) {
+     const [rows] = await mysqlPool.execute(
+       'SELECT * FROM orders WHERE userId = ? OR customerPhone = ? ORDER BY createdAt DESC',
+       [userId, req.auth.phone || '']
+     );
+     return res.json(rows.map((row) => ({ ...row, items: typeof row.items === 'string' ? JSON.parse(row.items) : row.items, trackingHistory: typeof row.trackingHistory === 'string' ? JSON.parse(row.trackingHistory) : (row.trackingHistory || []) })));
+   }
    const store = readStore();
    const orders = (store.orders || []).filter((order) =>
      String(order.userId || '').toLowerCase() === String(userId).toLowerCase() ||
-     String(order.customerPhone || '').toLowerCase() === String(userId).toLowerCase()
+     String(order.customerPhone || '').toLowerCase() === String(req.auth.phone || '').toLowerCase()
    );
    return res.json(orders);
  } catch (error) {
@@ -672,6 +687,17 @@ app.patch('/api/orders/:id/status', async (req, res) => {
   try {
    const { id } = req.params;
    const newStatus = normalizeOrderStatus(req.body?.status || 'pending');
+   if (mysqlPool) {
+     const [rows] = await mysqlPool.execute('SELECT * FROM orders WHERE id = ? OR orderCode = ? LIMIT 1', [id, id]);
+     if (!rows.length) return res.status(404).json({ success: false, message: 'Order not found.' });
+     const order = rows[0];
+     let history = order.trackingHistory;
+     if (typeof history === 'string') { try { history = JSON.parse(history); } catch (_) { history = []; } }
+     history = Array.isArray(history) ? history : [];
+     history.unshift({ status: newStatus, label: newStatus.replace(/_/g, ' '), timestamp: new Date().toISOString() });
+     await mysqlPool.execute('UPDATE orders SET status = ?, trackingHistory = ? WHERE id = ?', [newStatus, JSON.stringify(history), order.id]);
+     return res.json({ success: true, order: { ...order, status: newStatus, trackingHistory: history }, message: 'Order status updated successfully.' });
+   }
    const store = readStore();
    const index = (store.orders || []).findIndex((order) => String(order.id) === String(id) || String(order.orderCode || '') === String(id));
 
@@ -699,8 +725,18 @@ app.patch('/api/orders/:id/status', async (req, res) => {
 app.get('/api/orders/:id/tracking', async (req, res) => {
   try {
    const { id } = req.params;
-   const store = readStore();
-   const order = (store.orders || []).find((entry) => String(entry.id) === String(id) || String(entry.orderCode || '') === String(id));
+   let order;
+   if (mysqlPool) {
+     const [rows] = await mysqlPool.execute('SELECT * FROM orders WHERE id = ? OR orderCode = ? LIMIT 1', [id, id]);
+     order = rows[0];
+     if (order) {
+       if (typeof order.items === 'string') { try { order.items = JSON.parse(order.items); } catch (_) { order.items = []; } }
+       if (typeof order.trackingHistory === 'string') { try { order.trackingHistory = JSON.parse(order.trackingHistory); } catch (_) { order.trackingHistory = []; } }
+     }
+   } else {
+     const store = readStore();
+     order = (store.orders || []).find((entry) => String(entry.id) === String(id) || String(entry.orderCode || '') === String(id));
+   }
    if (!order) {
      return res.status(404).json({ success: false, message: 'Order not found.' });
    }
@@ -750,6 +786,7 @@ app.post('/api/orders', async (req, res) => {
 
    const order = serializeOrderPayload({
      ...payload,
+     userId: req.auth.userId,
      paymentMethod: 'Cash on Delivery',
      status: 'pending',
      items,
@@ -779,8 +816,8 @@ app.post('/api/orders', async (req, res) => {
          await connection.execute('UPDATE catalogue_inventory SET stock = stock - ? WHERE productId = ?', [item.qty, String(item.id)]);
        }
        await connection.execute(
-         'INSERT INTO orders (orderCode, customerName, customerPhone, customerAddress, paymentMethod, items, subtotal, commissionAmount, sellerPayout, status, createdAt) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NOW())',
-         [order.orderCode, order.customerName, order.customerPhone, order.customerAddress, order.paymentMethod, JSON.stringify(order.items), order.subtotal, order.commissionAmount, order.sellerPayout, order.status]
+         'INSERT INTO orders (orderCode, userId, trackingHistory, customerName, customerPhone, customerAddress, paymentMethod, items, subtotal, commissionAmount, sellerPayout, status, createdAt) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NOW())',
+         [order.orderCode, String(order.userId), JSON.stringify(order.trackingHistory || []), order.customerName, order.customerPhone, order.customerAddress, order.paymentMethod, JSON.stringify(order.items), order.subtotal, order.commissionAmount, order.sellerPayout, order.status]
        );
        await connection.commit();
        return res.json({ success: true, order });
