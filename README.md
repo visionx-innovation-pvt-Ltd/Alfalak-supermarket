@@ -4,7 +4,7 @@ Responsive Alfalak storefront and Node.js/Express API for the Saudi market. The 
 
 ## Runtime
 
-- Node.js 20+
+- Node.js 24+
 - MySQL 8+ for persistent production data
 - Express API serves the static storefront and API from the same origin
 - Currency and checkout display are configured around SAR
@@ -18,7 +18,7 @@ Responsive Alfalak storefront and Node.js/Express API for the Saudi market. The 
 4. Run `npm start`.
 5. Open `http://localhost:3000`.
 
-The JSON store is for local development only. Production startup now requires MySQL and explicit administrator credentials.
+The JSON store is for local development only. Production startup now requires MySQL and explicit administrator credentials. Customer COD orders are checked against the server-side Alfalak catalogue and are saved as pending until the store confirms fulfilment.
 
 ## Production environment
 
