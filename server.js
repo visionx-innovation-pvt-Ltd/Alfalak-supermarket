@@ -37,6 +37,30 @@ const dbConfig = {
 };
 
 let mysqlPool = null;
+const activeSessions = new Map();
+const SESSION_TTL_MS = 8 * 60 * 60 * 1000;
+function readCookie(req, name) {
+  const entry = String(req.headers.cookie || '').split(';').map((part) => part.trim()).find((part) => part.startsWith(`${name}=`));
+  return entry ? decodeURIComponent(entry.slice(name.length + 1)) : '';
+}
+function requireAuth(req, res, next) {
+  const token = readCookie(req, 'alfalak_session');
+  const session = token ? activeSessions.get(token) : null;
+  if (!session || session.expiresAt < Date.now()) {
+    if (token) activeSessions.delete(token);
+    return res.status(401).json({ success: false, message: 'Please sign in to continue.' });
+  }
+  session.expiresAt = Date.now() + SESSION_TTL_MS;
+  req.auth = session;
+  next();
+}
+function requireRole(...roles) {
+  return (req, res, next) => requireAuth(req, res, () => {
+    if (!roles.includes(req.auth.role)) return res.status(403).json({ success: false, message: 'You do not have permission to perform this action.' });
+    next();
+  });
+}
+
 
 function ensureDataDir() {
   fs.mkdirSync(dataDir, { recursive: true });
@@ -309,8 +333,33 @@ function getUserSearchValue(payload) {
   return String(payload?.identifier || payload?.email || payload?.phone || payload?.username || '').trim().toLowerCase();
 }
 
-app.use(cors());
+const allowedOrigins = String(process.env.ALLOWED_ORIGINS || '').split(',').map((value) => value.trim()).filter(Boolean);
+app.use(cors({ origin: (origin, callback) => (!origin || !allowedOrigins.length || allowedOrigins.includes(origin)) ? callback(null, true) : callback(new Error('Origin not allowed by CORS.')), credentials: true }));
 app.use(express.json({ limit: '2mb' }));
+app.use('/api/users', requireRole('admin'));
+app.use('/api/admin', requireRole('admin'));
+app.use('/api/dashboard/summary', requireRole('admin'));
+app.use('/api/seller/applications', requireRole('admin'));
+app.use('/api/sellers', requireRole('admin'));
+app.use('/api/order-tracking', requireRole('admin'));
+app.use('/api/products', (req, res, next) => req.method === 'GET' ? next() : requireRole('admin')(req, res, next));
+app.use('/api/orders', (req, res, next) => {
+  if (req.method === 'GET' && req.path.startsWith('/history/')) return requireAuth(req, res, () => {
+    const requested = decodeURIComponent(req.path.slice('/history/'.length)).toLowerCase();
+    if (requested !== String(req.auth.userId).toLowerCase() && requested !== String(req.auth.phone || '').toLowerCase()) return res.status(403).json({ success: false, message: 'You can only view your own orders.' });
+    next();
+  });
+  if (req.method === 'POST') return next();
+  return requireRole('admin')(req, res, next);
+});
+app.use('/api/seller/:sellerId/profile', (req, res, next) => requireAuth(req, res, () => {
+  if (req.auth.role === 'admin' || String(req.auth.sellerId || '') === String(req.params.sellerId) || String(req.auth.email || '').toLowerCase() === String(req.params.sellerId).toLowerCase()) return next();
+  return res.status(403).json({ success: false, message: 'You can only manage your own seller profile.' });
+}));
+app.use('/api/seller/:sellerId/dashboard', (req, res, next) => requireAuth(req, res, () => {
+  if (req.auth.role === 'admin' || (req.auth.role === 'seller' && String(req.auth.sellerId || '') === String(req.params.sellerId))) return next();
+  return res.status(403).json({ success: false, message: 'You can only view your own seller dashboard.' });
+}));
 app.use('/api/payments/webhook', express.raw({ type: 'application/json' }));
 app.use(express.static(path.join(__dirname)));
 
@@ -330,12 +379,8 @@ app.post('/api/register', async (req, res) => {
    let email = String(payload.email || '').trim().toLowerCase();
    const phone = String(payload.phone || '').trim();
    const password = String(payload.password || '');
-   const role = String(payload.role || 'customer').toLowerCase();
-   const validRoles = ['customer', 'seller', 'admin'];
-
-   if (!validRoles.includes(role)) {
-     return res.status(400).json({ success: false, message: 'Invalid account role selected.' });
-   }
+   // Public registration is customer-only. Seller accounts require approval; admin accounts are provisioned privately.
+   const role = 'customer';
 
    if (!name || (!email && !phone) || !password) {
      return res.status(400).json({ success: false, message: 'Name, email or phone, and password are required.' });
@@ -429,6 +474,7 @@ app.post('/api/login', async (req, res) => {
      return res.status(401).json({ success: false, message: 'Invalid credentials.' });
    }
 
+   if (String(user.status || 'active').toLowerCase() !== 'active') return res.status(403).json({ success: false, message: 'This account is not active.' });
    const safeUser = sanitizeUser(user);
    if (String(safeUser.email || '').toLowerCase() === 'seller@alfalak.com') {
      safeUser.sellerId = 'seller-demo';
@@ -436,15 +482,21 @@ app.post('/api/login', async (req, res) => {
    if (String(safeUser.email || '').toLowerCase() === 'admin@alfalak.com') {
      safeUser.role = 'admin';
    }
-   return res.json({
-     success: true,
-     user: safeUser,
-     token: `alfalak_${safeUser.id}_${Date.now()}`,
-     message: 'Login successful.'
-   });
+   const token = crypto.randomBytes(32).toString('hex');
+   activeSessions.set(token, { userId: safeUser.id, role: safeUser.role || 'customer', sellerId: safeUser.sellerId || '', email: safeUser.email || '', phone: safeUser.phone || '', expiresAt: Date.now() + SESSION_TTL_MS });
+   const secure = process.env.NODE_ENV === 'production' ? '; Secure' : '';
+   res.setHeader('Set-Cookie', `alfalak_session=${encodeURIComponent(token)}; HttpOnly; SameSite=Lax; Path=/; Max-Age=${Math.floor(SESSION_TTL_MS / 1000)}${secure}`);
+   return res.json({ success: true, user: safeUser, message: 'Login successful.' });
  } catch (error) {
    return res.status(500).json({ success: false, message: 'Unable to complete login.', error: error.message });
  }
+});
+
+app.post('/api/logout', (req, res) => {
+  const token = readCookie(req, 'alfalak_session');
+  if (token) activeSessions.delete(token);
+  res.setHeader('Set-Cookie', 'alfalak_session=; HttpOnly; SameSite=Lax; Path=/; Max-Age=0');
+  return res.json({ success: true, message: 'Signed out.' });
 });
 
 app.get('/api/users', async (req, res) => {
@@ -1017,6 +1069,8 @@ app.get('/api/seller/:sellerId/dashboard', async (req, res) => {
 });
 
 app.post('/api/payments/create', (req, res) => {
+  const mode = (process.env.MOYASAR_MODE || 'test').toLowerCase();
+  if (mode === 'live') return res.status(503).json({ success: false, message: 'Live card payments are disabled until a verified Moyasar checkout integration is configured.' });
   const payload = req.body || {};
   const amount = toNumber(payload.amount || 0, 0);
   const currency = payload.currency || 'SAR';
@@ -1044,9 +1098,12 @@ app.post('/api/payments/webhook', (req, res) => {
   try {
    const rawBody = typeof req.body === 'string' ? req.body : JSON.stringify(req.body || {});
    const signature = req.get('x-moyasar-signature') || req.get('X-Moyasar-Signature') || req.get('x-signature') || '';
-   const webhookSecret = process.env.MOYASAR_WEBHOOK_SECRET || 'sandbox-webhook-secret';
+   const webhookSecret = process.env.MOYASAR_WEBHOOK_SECRET || '';
+   if (!signature || !webhookSecret) return res.status(401).json({ success: false, message: 'Webhook signature and secret are required.' });
    const expectedSignature = crypto.createHmac('sha256', webhookSecret).update(rawBody).digest('hex');
-   const isValidSignature = !signature || signature === expectedSignature || (process.env.MOYASAR_MODE || 'test').toLowerCase() === 'test';
+   const supplied = Buffer.from(signature);
+   const expected = Buffer.from(expectedSignature);
+   const isValidSignature = supplied.length === expected.length && crypto.timingSafeEqual(supplied, expected);
 
    const payload = req.body && typeof req.body === 'object' ? req.body : JSON.parse(rawBody || '{}');
    const store = readStore();
