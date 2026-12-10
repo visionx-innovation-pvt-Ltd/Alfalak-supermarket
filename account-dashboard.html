@@ -1,0 +1,279 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Alfalak Account Dashboard</title>
+    <link rel="stylesheet" href="style.css" />
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.0/css/all.min.css" />
+    <style>
+      body {
+        margin: 0;
+        background: var(--bg);
+        color: var(--text);
+      }
+      .dashboard-page {
+        min-height: 100vh;
+        padding: 32px 20px 60px;
+      }
+      .dashboard-shell {
+        max-width: 1200px;
+        margin: 0 auto;
+        display: grid;
+        gap: 20px;
+      }
+      .dashboard-card {
+        background: var(--card-bg);
+        border: 1px solid var(--border);
+        border-radius: 24px;
+        padding: 24px;
+        box-shadow: 0 12px 32px var(--shadow);
+      }
+      .dashboard-card h1, .dashboard-card h2 {
+        margin-bottom: 8px;
+      }
+      .dashboard-grid {
+        display: grid;
+        gap: 20px;
+        grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+      }
+      .stat-box {
+        padding: 18px;
+        border-radius: 18px;
+        background: linear-gradient(135deg, rgba(0,176,155,0.12), rgba(124,58,237,0.12));
+        border: 1px solid var(--border);
+      }
+      .stat-box strong {
+        display: block;
+        font-size: 1.4rem;
+        margin-top: 8px;
+      }
+      .list-stack {
+        display: grid;
+        gap: 12px;
+      }
+      .list-item {
+        border: 1px solid var(--border);
+        border-radius: 16px;
+        padding: 14px;
+        background: var(--bg2);
+      }
+      .list-item .top-row {
+        display: flex;
+        justify-content: space-between;
+        gap: 12px;
+        margin-bottom: 6px;
+      }
+      .pill {
+        display: inline-block;
+        padding: 6px 10px;
+        border-radius: 999px;
+        background: rgba(16,185,129,0.14);
+        color: var(--success);
+        font-size: 0.78rem;
+        font-weight: 700;
+      }
+      .empty-state {
+        text-align: center;
+        padding: 24px;
+        color: var(--text2);
+      }
+      .detail-line {
+        margin: 6px 0;
+        color: var(--text2);
+        font-size: 0.94rem;
+        line-height: 1.5;
+      }
+      .detail-chip {
+        display: inline-block;
+        margin: 6px 6px 0 0;
+        padding: 5px 8px;
+        border-radius: 999px;
+        background: rgba(0,176,155,0.12);
+        color: var(--text);
+        font-size: 0.76rem;
+        font-weight: 600;
+      }
+      .btn-back {
+        display: inline-flex;
+        align-items: center;
+        gap: 8px;
+        margin-bottom: 16px;
+        padding: 10px 16px;
+        border-radius: 999px;
+        background: var(--grad1);
+        color: #fff;
+      }
+      .tracking-link { margin-bottom: 0; width: fit-content; }
+      .leaderboard-card { margin-top: 24px; }
+      .leaderboard-heading-icon { color: #ffb703; }
+      .leaderboard-description { color: #64748b; font-size: 0.9rem; margin-bottom: 16px; }
+      @media (max-width: 680px) {
+        .dashboard-page { padding: 20px 14px 40px; }
+        .dashboard-card { padding: 18px; }
+      }
+    </style>
+  </head>
+  <body>
+    <div class="dashboard-page">
+      <div class="dashboard-shell">
+        <a class="btn-back" href="index.html"><i class="fas fa-arrow-left"></i> Back to Store</a>
+        <div class="dashboard-card">
+          <h1>Account Dashboard</h1>
+          <p>Check your recent orders, saved cart items, and membership details from one place.</p>
+        </div>
+
+        <div class="dashboard-grid">
+          <div class="dashboard-card">
+            <h2><i class="fas fa-shopping-bag"></i> Orders</h2>
+            <div id="ordersSummary" class="list-stack"></div>
+          </div>
+          <div class="dashboard-card">
+            <h2><i class="fas fa-shopping-cart"></i> Cart</h2>
+            <div id="cartSummary" class="list-stack"></div>
+          </div>
+          <div class="dashboard-card">
+            <h2><i class="fas fa-map-marker-alt"></i> Saved Addresses</h2>
+            <div id="addressesSummary" class="list-stack"></div>
+          </div>
+          <div class="dashboard-card">
+            <h2><i class="fas fa-id-card"></i> Membership Card</h2>
+            <div id="membershipSummary" class="list-stack"></div>
+          </div>
+        </div>
+
+        <div class="dashboard-card">
+          <h2><i class="fas fa-map-signs"></i> Delivery Tracking</h2>
+          <p>Track the live status of your orders and delivery updates.</p>
+          <a class="btn-back tracking-link" href="order-tracking.html">Open order tracking</a>
+        </div>
+
+        <!-- TOP 10 MEMBERS LEADERBOARD CARD -->
+        <div class="dashboard-card leaderboard-card">
+          <h2><i class="fas fa-trophy leaderboard-heading-icon"></i> Top 10 Members Leaderboard</h2>
+          <p class="leaderboard-description">Top members ordered by total credit points earned through orders (5 pts / 1,000 SAR) and product reviews (1 pt / review).</p>
+          <div id="dashboardLeaderboard" class="list-stack"></div>
+        </div>
+      </div>
+    </div>
+
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/qrious/4.0.2/qrious.min.js"></script>
+    <script src="script.js"></script>
+    <script>
+      function renderDashboard() {
+        const orders = JSON.parse(localStorage.getItem('alfalak_orders') || '[]');
+        const cart = JSON.parse(localStorage.getItem('alfalak_cart') || '[]');
+        const addresses = JSON.parse(localStorage.getItem('alfalak_saved_addresses') || '[]');
+        const memberships = typeof getStoredMemberships === 'function' ? getStoredMemberships() : JSON.parse(localStorage.getItem('alfalak_memberships') || '[]');
+        const ordersEl = document.getElementById('ordersSummary');
+        const cartEl = document.getElementById('cartSummary');
+        const addressesEl = document.getElementById('addressesSummary');
+        const membershipEl = document.getElementById('membershipSummary');
+        const leaderboardEl = document.getElementById('dashboardLeaderboard');
+
+        const totalOrders = orders.length;
+        const activeMembership = typeof getActiveMembership === 'function' ? getActiveMembership() : memberships[memberships.length - 1];
+
+        ordersEl.innerHTML = totalOrders
+          ? orders.slice(0, 4).map(order => {
+              const items = order.items || [];
+              const customerName = order.customerName || 'Guest Customer';
+              const customerPhone = order.customerPhone || 'Not provided';
+              const customerAddress = order.customerAddress || 'Address not provided';
+              const paymentMethod = order.paymentMethod || 'Visa';
+              const itemPreview = items.slice(0, 2).map(item => `<span class="detail-chip">${item.name}</span>`).join('');
+              const extraItems = items.length > 2 ? `<span class="detail-chip">+${items.length - 2} more</span>` : '';
+
+              return `
+                <div class="list-item">
+                  <div class="top-row">
+                    <strong>${order.id}</strong>
+                    <span class="pill">${order.status}</span>
+                  </div>
+                  <div class="detail-line"><strong>Customer:</strong> ${customerName}</div>
+                  <div class="detail-line"><strong>Phone:</strong> ${customerPhone}</div>
+                  <div class="detail-line"><strong>Address:</strong> ${customerAddress}</div>
+                  <div class="detail-line"><strong>Payment:</strong> ${paymentMethod}</div>
+                  <div class="detail-line"><strong>Items:</strong> ${items.length || 0} • SAR ${Number(order.total || 0).toLocaleString('en-US', { minimumFractionDigits: 2 })}</div>
+                  <div>${itemPreview}${extraItems}</div>
+                  <small>${new Date(order.createdAt).toLocaleString()}</small>
+                </div>
+              `;
+            }).join('')
+          : '<div class="empty-state">No orders yet. Place an order to see it here.</div>';
+
+        cartEl.innerHTML = cart.length
+          ? cart.map(item => `
+            <div class="list-item">
+              <div class="top-row">
+                <strong>${item.name}</strong>
+                <span>${item.qty || 1} × SAR ${Number(item.price).toLocaleString('en-US')}</span>
+              </div>
+              <small>${item.brand}</small>
+            </div>
+          `).join('')
+          : '<div class="empty-state">Your cart is empty right now.</div>';
+
+        addressesEl.innerHTML = addresses.length
+          ? addresses.slice(0, 4).map((address, index) => `
+            <div class="list-item">
+              <div class="top-row">
+                <strong>Address ${index + 1}</strong>
+                <span class="pill">${address.saveAsDefault ? 'Default' : 'Saved'}</span>
+              </div>
+              <div class="detail-line">${address.name || 'Customer'} • ${address.phone || 'No phone'}</div>
+              <div class="detail-line">${address.address || 'Address not provided'}</div>
+              ${address.latitude && address.longitude ? `<div class="detail-line">GPS: ${address.latitude}, ${address.longitude}</div>` : ''}
+            </div>
+          `).join('')
+          : '<div class="empty-state">No saved delivery addresses yet.</div>';
+
+        if (activeMembership) {
+          membershipEl.innerHTML = `
+            <div class="list-item">
+              <div class="top-row">
+                <strong>${activeMembership.name}</strong>
+                <span class="pill">${activeMembership.plan || 'Basic'}</span>
+              </div>
+              <p>ID: <strong>${activeMembership.membershipId}</strong></p>
+              <p style="color: #0d7377; font-weight: 700; margin: 4px 0;"><i class="fas fa-star" style="color: #ffb703;"></i> Credit Points: ${activeMembership.creditPoints || 0} pts</p>
+              <p>Barcode: ${activeMembership.barcode}</p>
+              <small>${activeMembership.email} • ${activeMembership.phone}</small>
+            </div>
+          `;
+        } else {
+          membershipEl.innerHTML = '<div class="empty-state">No membership card created yet.</div>';
+        }
+
+        // Render Top 10 Leaderboard in Dashboard
+        const sortedMembers = [...memberships].sort((a, b) => (b.creditPoints || 0) - (a.creditPoints || 0)).slice(0, 10);
+        leaderboardEl.innerHTML = sortedMembers.map((m, idx) => {
+          const rank = idx + 1;
+          let rankBadge = `#${rank}`;
+          if (rank === 1) rankBadge = '🥇';
+          else if (rank === 2) rankBadge = '🥈';
+          else if (rank === 3) rankBadge = '🥉';
+
+          return `
+            <div class="list-item" style="display: flex; align-items: center; justify-content: space-between;">
+              <div style="display: flex; align-items: center; gap: 12px;">
+                <span style="font-size: 1.2rem; font-weight: 800; min-width: 32px;">${rankBadge}</span>
+                <div>
+                  <strong>${m.name}</strong>
+                  <div style="font-size: 0.8rem; color: #64748b;">ID: ${m.membershipId} | Plan: ${m.plan || 'Basic'}</div>
+                </div>
+              </div>
+              <span class="pill" style="background: #0f172a; color: #ffb703; font-weight: 700;">
+                <i class="fas fa-star"></i> ${m.creditPoints || 0} Points
+              </span>
+            </div>
+          `;
+        }).join('');
+      }
+
+      document.addEventListener('DOMContentLoaded', () => {
+        renderDashboard();
+      });
+    </script>
+  </body>
+</html>

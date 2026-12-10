@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" role="img" aria-labelledby="title desc">
+  <title id="title">Alfalak Super Market logo</title>
+  <desc id="desc">A teal and orange Alfalak monogram inside a rounded shopping badge</desc>
+  <defs>
+    <linearGradient id="badge" x1="24" y1="20" x2="232" y2="236" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#0f9f91"/>
+      <stop offset="1" stop-color="#075985"/>
+    </linearGradient>
+  </defs>
+  <rect x="12" y="12" width="232" height="232" rx="64" fill="url(#badge)"/>
+  <path d="M78 91h100l-10 91H88L78 91Z" fill="#fff" opacity=".97"/>
+  <path d="M99 95V79c0-18 13-32 29-32s29 14 29 32v16" fill="none" stroke="#fff" stroke-width="10" stroke-linecap="round"/>
+  <path d="M103 125h50M103 151h32" stroke="#f59e0b" stroke-width="9" stroke-linecap="round"/>
+  <circle cx="190" cy="61" r="23" fill="#f59e0b"/>
+  <path d="m190 47 4 9 10 1-8 7 3 10-9-5-9 5 3-10-8-7 10-1 4-9Z" fill="#fff"/>
+</svg>

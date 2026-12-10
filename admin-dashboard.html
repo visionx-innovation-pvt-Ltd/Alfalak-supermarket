@@ -1,0 +1,237 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Admin Dashboard | Alfalak</title>
+    <style>
+      :root {
+        --bg: #f4f7fb;
+        --card: #fff;
+        --primary: #0f766e;
+        --primary-dark: #0b5b5a;
+        --text: #122033;
+        --muted: #64748b;
+        --border: #dfe7f2;
+        --success: #10b981;
+        --warning: #f59e0b;
+        --danger: #ef4444;
+      }
+      * { box-sizing: border-box; }
+      body {
+        margin: 0; font-family: Arial, sans-serif; background: var(--bg); color: var(--text);
+      }
+      .wrap { max-width: 1200px; margin: 0 auto; padding: 24px 16px 56px; }
+      .topbar { display: flex; justify-content: space-between; align-items: center; gap: 16px; margin-bottom: 24px; }
+      .brand { font-size: 2rem; font-weight: 800; color: var(--primary); }
+      .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 16px; margin-bottom: 24px; }
+      .card {
+        background: var(--card); border: 1px solid var(--border); border-radius: 20px; padding: 20px; box-shadow: 0 12px 26px rgba(15, 23, 42, 0.05);
+      }
+      .metric-label { color: var(--muted); font-size: 0.8rem; letter-spacing: 0.08em; text-transform: uppercase; }
+      .metric { font-size: 2rem; font-weight: 800; margin-top: 10px; }
+      .panel { display: grid; grid-template-columns: 1.1fr 0.9fr; gap: 18px; }
+      .stack { display: grid; gap: 14px; }
+      .row {
+        display: flex; justify-content: space-between; align-items: center; gap: 16px; padding: 12px 14px; border: 1px solid var(--border); border-radius: 12px; margin-bottom: 10px; background: #fafcff;
+      }
+      .muted { color: var(--muted); }
+      .tag {
+        display: inline-flex; align-items: center; justify-content: center; min-width: 90px; padding: 6px 10px; border-radius: 999px; font-size: 0.75rem; font-weight: 700; background: rgba(16,185,129,0.12); color: var(--success);
+      }
+      .btn {
+        display: inline-flex; align-items: center; justify-content: center; padding: 10px 16px; border-radius: 999px; background: linear-gradient(135deg, var(--primary), var(--primary-dark)); color: #fff; border: none; font-weight: 700; cursor: pointer;
+      }
+      .btn-alt {
+        background: rgba(15,118,110,0.08); color: var(--primary); border: 1px solid rgba(15,118,110,0.2);
+      }
+      .approve-btn {
+        border: none; border-radius: 999px; background: rgba(16,185,129,0.12); color: var(--success); font-weight: 700; padding: 8px 12px; cursor: pointer;
+      }
+      .empty {
+        border: 1px dashed var(--border); border-radius: 12px; padding: 18px; color: var(--muted); background: #f7fafc;
+      }
+      @media (max-width: 780px) { .panel { grid-template-columns: 1fr; } }
+    </style>
+  </head>
+  <body>
+    <div class="wrap">
+      <div class="topbar">
+        <div class="brand">Alfalak Admin Console</div>
+        <button class="btn" onclick="location.href='index.html'">Back to Store</button>
+      </div>
+
+      <div class="grid">
+        <div class="card">
+          <div class="metric-label">GMV</div>
+          <div id="gmv" class="metric">SAR 0.00</div>
+        </div>
+        <div class="card">
+          <div class="metric-label">Platform Commission</div>
+          <div id="commission" class="metric">SAR 0.00</div>
+        </div>
+        <div class="card">
+          <div class="metric-label">Total Sellers</div>
+          <div id="sellers" class="metric">0</div>
+        </div>
+        <div class="card">
+          <div class="metric-label">Orders</div>
+          <div id="ordersCount" class="metric">0</div>
+        </div>
+        <div class="card">
+          <div class="metric-label">Pending Sellers</div>
+          <div id="pendingSellers" class="metric">0</div>
+        </div>
+        <div class="card">
+          <div class="metric-label">Pending Products</div>
+          <div id="pendingProducts" class="metric">0</div>
+        </div>
+      </div>
+
+      <div class="panel">
+        <div class="card">
+          <h2>Recent Orders</h2>
+          <div id="ordersList" class="stack"></div>
+        </div>
+        <div class="card">
+          <h2>Marketplace Payouts</h2>
+          <div id="payoutList" class="stack"></div>
+        </div>
+      </div>
+
+      <div class="panel" style="margin-top: 18px;">
+        <div class="card">
+          <h2>Seller Applications</h2>
+          <div id="sellerApplicationsList" class="stack"></div>
+        </div>
+        <div class="card">
+          <h2>Product Approvals</h2>
+          <div id="productApprovalList" class="stack"></div>
+        </div>
+      </div>
+    </div>
+
+    <script>
+      function readStoredUser() {
+        try {
+          const rawUser = localStorage.getItem('alfalak_user');
+          return rawUser ? JSON.parse(rawUser) : null;
+        } catch (error) {
+          console.warn('Invalid stored user data. Clearing session.', error);
+          localStorage.removeItem('alfalak_user');
+          return null;
+        }
+      }
+
+      const currentUser = readStoredUser();
+      if (!currentUser || currentUser.role !== 'admin') {
+        console.warn('Admin access required. Redirecting to the storefront without a popup.');
+        window.location.replace('index.html');
+        return;
+      }
+
+      function formatSAR(value) {
+        return new Intl.NumberFormat('en-US', { style: 'currency', currency: 'SAR', minimumFractionDigits: 2 }).format(Number(value || 0));
+      }
+
+      async function approveSellerApplication(id) {
+        const response = await fetch(`/api/seller/applications/${id}/approve`, { method: 'POST' });
+        const result = await response.json();
+        if (!response.ok || !result.success) {
+          alert(result.message || 'Unable to approve seller application');
+          return;
+        }
+        alert('Seller approved successfully.');
+        loadDashboard();
+      }
+
+      async function approveProduct(id) {
+        const response = await fetch(`/api/products/${id}/approve`, { method: 'PATCH' });
+        const result = await response.json();
+        if (!response.ok || !result.success) {
+          alert(result.message || 'Unable to approve product');
+          return;
+        }
+        alert('Product approved successfully.');
+        loadDashboard();
+      }
+
+      async function loadDashboard() {
+        const [summaryRes, ordersRes] = await Promise.all([
+          fetch('/api/admin/dashboard'),
+          fetch('/api/orders')
+        ]);
+        const summary = await summaryRes.json();
+        const orders = await ordersRes.json();
+
+        const adminSummary = summary.summary || {};
+        document.getElementById('gmv').textContent = formatSAR(adminSummary.gmv || adminSummary.totalRevenue || 0);
+        document.getElementById('commission').textContent = formatSAR(adminSummary.totalCommission || 0);
+        document.getElementById('sellers').textContent = summary.sellers ? summary.sellers.length : 0;
+        document.getElementById('ordersCount').textContent = orders.length || 0;
+        document.getElementById('pendingSellers').textContent = adminSummary.pendingSellers || 0;
+        document.getElementById('pendingProducts').textContent = adminSummary.pendingProducts || 0;
+
+        const ordersList = document.getElementById('ordersList');
+        ordersList.innerHTML = orders.length
+          ? orders.slice(0, 10).map((order) => `
+              <div class="row">
+                <div>
+                  <strong>#${order.orderCode || order.id}</strong><br />
+                  <span class="muted">${order.customerName || 'Guest Customer'}</span>
+                </div>
+                <div>
+                  <strong>${formatSAR(order.subtotal || order.totalAmount || 0)}</strong><br />
+                  <span class="tag">${order.status || 'Pending'}</span>
+                </div>
+              </div>
+            `).join('')
+          : '<div class="empty">No orders yet.</div>';
+
+        const payoutList = document.getElementById('payoutList');
+        const payouts = summary.payouts || [];
+        payoutList.innerHTML = payouts.length
+          ? payouts.slice(0, 10).map((item) => `
+              <div class="row">
+                <div>
+                  <strong>Seller ${item.sellerId || 'Storefront'}</strong><br />
+                  <span class="muted">${item.status || 'Pending'}</span>
+                </div>
+                <div><strong>${formatSAR(item.amount || 0)}</strong></div>
+              </div>
+            `).join('')
+          : '<div class="empty">No payouts queued.</div>';
+
+        const applications = summary.pendingSellerApplications || [];
+        const sellerApplicationsList = document.getElementById('sellerApplicationsList');
+        sellerApplicationsList.innerHTML = applications.length
+          ? applications.map((application) => `
+              <div class="row">
+                <div>
+                  <strong>${application.name}</strong><br />
+                  <span class="muted">${application.email || 'No email'} • ${application.country || 'N/A'}</span>
+                </div>
+                <button class="approve-btn" onclick="approveSellerApplication('${application.id}')">Approve</button>
+              </div>
+            `).join('')
+          : '<div class="empty">No seller applications pending approval.</div>';
+
+        const products = summary.pendingProducts || [];
+        const productApprovalList = document.getElementById('productApprovalList');
+        productApprovalList.innerHTML = products.length
+          ? products.map((product) => `
+              <div class="row">
+                <div>
+                  <strong>${product.name}</strong><br />
+                  <span class="muted">${product.category || 'General'} • ${formatSAR(product.price || 0)}</span>
+                </div>
+                <button class="approve-btn" onclick="approveProduct('${product.id}')">Approve</button>
+              </div>
+            `).join('')
+          : '<div class="empty">No products pending approval.</div>';
+      }
+
+      loadDashboard();
+    </script>
+  </body>
+</html>

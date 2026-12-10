@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="description" content="Track your Alfalak Super Market order from confirmation to delivery." />
+    <title>Track Your Order | Alfalak Super Market</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700;800;900&display=swap" rel="stylesheet" />
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.0/css/all.min.css" />
+    <link rel="stylesheet" href="order-tracking.css" />
+  </head>
+  <body>
+    <main class="track-shell">
+      <header class="track-header">
+        <a class="track-brand" href="index.html">
+          <img src="logo.svg" alt="Alfalak Super Market" />
+          <span>Alfalak<small>Super Market</small></span>
+        </a>
+        <a class="track-back" href="account-dashboard.html"><i class="fas fa-arrow-left"></i> Account dashboard</a>
+      </header>
+
+      <section class="track-hero" aria-labelledby="trackingTitle">
+        <div>
+          <p class="track-kicker"><i class="fas fa-route"></i> Delivery command center</p>
+          <h1 id="trackingTitle">Know where your order is, every step of the way.</h1>
+          <p>Search an order number to see its live status, delivery address, products, payment, and complete update history.</p>
+        </div>
+        <form class="track-search" id="searchForm">
+          <input id="orderSearch" type="search" placeholder="Enter order ID or code" aria-label="Order ID or code" />
+          <button type="submit"><i class="fas fa-search"></i> Track order</button>
+        </form>
+      </section>
+
+      <p id="trackingMessage" class="detail-muted" aria-live="polite"></p>
+      <section class="track-content">
+        <aside class="track-panel" aria-labelledby="ordersTitle">
+          <div class="track-panel-heading"><h2 id="ordersTitle">Your orders</h2><span class="track-count" id="orderCount">Loading...</span></div>
+          <div id="orderList" class="order-list"><div class="empty-state">Loading your orders...</div></div>
+          <button class="track-button" id="clearSearch" type="button" hidden>Show all orders</button>
+        </aside>
+        <section class="track-panel" id="orderDetail" aria-live="polite">
+          <div class="detail-placeholder"><div><i class="fas fa-location-dot"></i><h2>Select an order to track</h2><p>Choose an order from the list and follow every delivery update here.</p></div></div>
+        </section>
+      </section>
+    </main>
+    <script src="order-tracking.js"></script>
+  </body>
+</html>

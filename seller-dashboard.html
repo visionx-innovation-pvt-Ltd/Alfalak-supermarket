@@ -1,0 +1,324 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Seller Dashboard | Alfalak</title>
+    <style>
+      :root {
+        --bg: #f4f7fb;
+        --card: #fff;
+        --primary: #0f766e;
+        --primary-dark: #0b5b5a;
+        --text: #122033;
+        --muted: #64748b;
+        --border: #dfe7f2;
+        --success: #10b981;
+        --warning: #f59e0b;
+        --danger: #ef4444;
+      }
+      * { box-sizing: border-box; }
+      body {
+        margin: 0;
+        font-family: Arial, sans-serif;
+        background: var(--bg);
+        color: var(--text);
+      }
+      .wrap { max-width: 1200px; margin: 0 auto; padding: 24px 16px 56px; }
+      .topbar {
+        display: flex; justify-content: space-between; gap: 16px; align-items: center;
+        margin-bottom: 24px;
+      }
+      .brand { font-size: 1.8rem; font-weight: 800; color: var(--primary); }
+      .actions { display: flex; gap: 12px; flex-wrap: wrap; }
+      .btn {
+        display: inline-flex; align-items: center; justify-content: center;
+        border: none; border-radius: 99px; padding: 11px 18px; font-weight: 700; cursor: pointer;
+      }
+      .btn.primary { background: linear-gradient(135deg, var(--primary), var(--primary-dark)); color: #fff; }
+      .btn.secondary { background: #eaf7f7; color: var(--primary); }
+      .grid {
+        display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+        gap: 16px; margin-bottom: 24px;
+      }
+      .card {
+        background: var(--card); border: 1px solid var(--border); border-radius: 22px;
+        padding: 20px; box-shadow: 0 12px 26px rgba(15, 23, 42, 0.06);
+      }
+      .metric-label { color: var(--muted); font-size: 0.84rem; text-transform: uppercase; letter-spacing: 0.08em; }
+      .metric { font-size: 2rem; font-weight: 800; margin-top: 8px; }
+      .panel { display: grid; grid-template-columns: 1.2fr 0.8fr; gap: 18px; }
+      form {
+        display: grid; gap: 14px;
+      }
+      label { display: grid; gap: 6px; font-weight: 600; font-size: 0.9rem; }
+      input, select {
+        width: 100%; border: 1px solid var(--border); border-radius: 12px; padding: 12px 14px; font-size: 1rem;
+      }
+      .list { display: grid; gap: 12px; }
+      .row {
+        display: flex; justify-content: space-between; gap: 16px; border: 1px solid var(--border); border-radius: 14px; padding: 12px 14px; background: #fafcff;
+      }
+      .muted { color: var(--muted); }
+      .status-pill {
+        display: inline-flex; padding: 5px 10px; border-radius: 999px; font-size: 0.75rem; font-weight: 700;
+        background: rgba(16,185,129,0.12); color: var(--success);
+      }
+      .empty {
+        border: 1px dashed var(--border); border-radius: 12px; padding: 18px; color: var(--muted); background: #f7fafc;
+      }
+      @media (max-width: 780px) { .panel { grid-template-columns: 1fr; } }
+    </style>
+  </head>
+  <body>
+    <div class="wrap">
+      <div class="topbar">
+        <div class="brand">Alfalak Seller Hub</div>
+        <div class="actions">
+          <button class="btn secondary" onclick="location.href='index.html'">Storefront</button>
+          <button class="btn primary" onclick="location.href='admin-dashboard.html'">Admin Console</button>
+        </div>
+      </div>
+
+      <div class="grid">
+        <div class="card">
+          <div class="metric-label">Net Sales</div>
+          <div id="netSales" class="metric">SAR 0.00</div>
+        </div>
+        <div class="card">
+          <div class="metric-label">Payout Due</div>
+          <div id="payoutDue" class="metric">SAR 0.00</div>
+        </div>
+        <div class="card">
+          <div class="metric-label">Commission Rate</div>
+          <div class="metric">10%</div>
+        </div>
+      </div>
+
+      <div class="panel">
+        <div class="card">
+          <h2>Add Product</h2>
+          <form id="productForm">
+            <label>
+              Product Name
+              <input name="name" placeholder="e.g. Premium Rice 5kg" required />
+            </label>
+            <label>
+              Category
+              <select name="category">
+                <option value="groceries">Groceries</option>
+                <option value="electronics">Electronics</option>
+                <option value="fashion">Fashion</option>
+                <option value="beauty">Beauty</option>
+                <option value="home">Home</option>
+                <option value="sports">Sports</option>
+              </select>
+            </label>
+            <label>
+              Price (SAR)
+              <input name="price" type="number" min="1" step="0.01" required />
+            </label>
+            <label>
+              Stock
+              <input name="stock" type="number" min="0" value="20" required />
+            </label>
+            <button class="btn primary" type="submit">Publish Product</button>
+          </form>
+        </div>
+
+        <div class="card">
+          <h2>Seller Profile</h2>
+          <form id="profileForm">
+            <label>
+              Seller Name
+              <input id="profileName" name="name" placeholder="Your store name" required />
+            </label>
+            <label>
+              Email
+              <input id="profileEmail" name="email" type="email" placeholder="seller@store.com" required />
+            </label>
+            <label>
+              Phone
+              <input id="profilePhone" name="phone" placeholder="+9665..." />
+            </label>
+            <label>
+              Country
+              <input id="profileCountry" name="country" placeholder="Saudi Arabia" />
+            </label>
+            <label>
+              Business Type
+              <select id="profileBusinessType" name="businessType">
+                <option value="general">General</option>
+                <option value="grocery">Grocery</option>
+                <option value="electronics">Electronics</option>
+                <option value="fashion">Fashion</option>
+              </select>
+            </label>
+            <button class="btn primary" type="submit">Save Profile</button>
+          </form>
+        </div>
+      </div>
+
+      <div class="card" style="margin-top: 24px;">
+        <h2>My Products</h2>
+        <div id="sellerProductsList" class="list"></div>
+      </div>
+
+      <div class="card" style="margin-top: 24px;">
+        <h2>Latest Products</h2>
+        <div id="productsList" class="list"></div>
+      </div>
+    </div>
+
+    <script>
+      function readStoredUser() {
+        try {
+          const rawUser = localStorage.getItem('alfalak_user');
+          return rawUser ? JSON.parse(rawUser) : null;
+        } catch (error) {
+          console.warn('Invalid stored user data. Clearing session.', error);
+          localStorage.removeItem('alfalak_user');
+          return null;
+        }
+      }
+
+      const currentUser = readStoredUser();
+      const allowedRoles = ['seller', 'admin'];
+      if (!currentUser || !allowedRoles.includes(currentUser.role)) {
+        console.warn('Seller access required. Redirecting to the storefront without a popup.');
+        window.location.replace('index.html');
+        return;
+      }
+
+      const sellerId = currentUser?.sellerId || currentUser?.id || 'seller-demo';
+
+      function formatSAR(value) {
+        return new Intl.NumberFormat('en-US', { style: 'currency', currency: 'SAR', minimumFractionDigits: 2 }).format(Number(value || 0));
+      }
+
+      async function loadSellerProfile() {
+        const response = await fetch(`/api/seller/${sellerId}/profile`);
+        if (!response.ok) return;
+        const payload = await response.json();
+        const seller = payload.seller || {};
+        document.getElementById('profileName').value = seller.name || currentUser?.name || '';
+        document.getElementById('profileEmail').value = seller.email || currentUser?.email || '';
+        document.getElementById('profilePhone').value = seller.phone || '';
+        document.getElementById('profileCountry').value = seller.country || '';
+        document.getElementById('profileBusinessType').value = seller.businessType || 'general';
+      }
+
+      async function loadSellerOverview() {
+        const response = await fetch(`/api/seller/${sellerId}/dashboard`);
+        const data = await response.json();
+        document.getElementById('netSales').textContent = formatSAR(data.sales || 0);
+        document.getElementById('payoutDue').textContent = formatSAR(data.payout || 0);
+      }
+
+      async function deleteProduct(productId) {
+        const confirmed = confirm('Delete this product from your seller inventory?');
+        if (!confirmed) return;
+
+        const response = await fetch(`/api/products/${productId}`, { method: 'DELETE' });
+        const payload = await response.json();
+        if (!response.ok || !payload.success) {
+          alert(payload.message || 'Unable to delete product.');
+          return;
+        }
+
+        alert('Product deleted successfully.');
+        listProducts();
+        loadSellerOverview();
+      }
+
+      async function listProducts() {
+        const response = await fetch('/api/products');
+        const products = await response.json();
+        const sellerProducts = products.filter((product) => String(product.sellerId || 'storefront') === String(sellerId));
+        const list = document.getElementById('productsList');
+        if (!products.length) {
+          list.innerHTML = '<div class="empty">No products published yet.</div>';
+        } else {
+          list.innerHTML = products.slice(0, 6).map((product) => `
+            <div class="row">
+              <div>
+                <strong>${product.name}</strong><br />
+                <span class="muted">${product.category || 'general'} • Stock: ${product.stock || 0}</span>
+              </div>
+              <div>
+                <strong>${formatSAR(product.price || 0)}</strong><br />
+                <span class="status-pill">${product.status || 'pending'}</span>
+              </div>
+            </div>
+          `).join('');
+        }
+
+        const sellerInventory = document.getElementById('sellerProductsList');
+        if (!sellerProducts.length) {
+          sellerInventory.innerHTML = '<div class="empty">No products assigned to your account yet.</div>';
+          return;
+        }
+
+        sellerInventory.innerHTML = sellerProducts.map((product) => `
+          <div class="row">
+            <div>
+              <strong>${product.name}</strong><br />
+              <span class="muted">${product.category || 'general'} • ${product.status || 'pending'}</span>
+            </div>
+            <div>
+              <strong>${formatSAR(product.price || 0)}</strong><br />
+              <button class="btn secondary" style="padding: 8px 12px; margin-top: 8px;" onclick="deleteProduct('${product.id}')">Delete</button>
+            </div>
+          </div>
+        `).join('');
+      }
+
+      document.getElementById('profileForm').addEventListener('submit', async (event) => {
+        event.preventDefault();
+        const formData = new FormData(event.currentTarget);
+        const payload = Object.fromEntries(formData.entries());
+        const result = await fetch(`/api/seller/${sellerId}/profile`, {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload)
+        });
+        const data = await result.json();
+        if (data.success) {
+          alert('Seller profile updated successfully.');
+          localStorage.setItem('alfalak_user', JSON.stringify({ ...(currentUser || {}), ...payload, role: 'seller', sellerId }));
+        } else {
+          alert(data.message || 'Unable to update seller profile');
+        }
+      });
+
+      document.getElementById('productForm').addEventListener('submit', async (event) => {
+        event.preventDefault();
+        const formData = new FormData(event.currentTarget);
+        const payload = Object.fromEntries(formData.entries());
+        payload.sellerId = sellerId;
+        payload.price = Number(payload.price || 0);
+        payload.stock = Number(payload.stock || 0);
+        payload.status = 'pending';
+
+        const result = await fetch('/api/products', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload)
+        });
+        const data = await result.json();
+        if (data.success) {
+          alert('Product submitted for admin approval.');
+          event.currentTarget.reset();
+          listProducts();
+          loadSellerOverview();
+        } else {
+          alert(data.message || 'Unable to publish product');
+        }
+      });
+
+      loadSellerProfile();
+      loadSellerOverview();
+      listProducts();
+    </script>
+  </body>
+</html>

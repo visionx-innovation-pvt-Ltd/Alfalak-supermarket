@@ -1,0 +1,1367 @@
+<!doctype html>
+<html lang="en" dir="ltr">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta
+      name="description"
+      content="Alfalak Super Market - Your trusted destination for fresh groceries, essential home goods, electronics, and everyday lifestyle shopping in Saudi Arabia."
+    />
+    <meta
+      name="keywords"
+      content="alfalak super market, online shopping saudi arabia, supermarket, groceries, electronics, fashion, home essentials"
+    />
+    <title>YASH uiversal | الفلك سوبر ماركت - Professional Shopping</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800;900&family=Cairo:wght@400;600;700;800&display=swap"
+      rel="stylesheet"
+    />
+    <link rel="stylesheet" href="style.css" />
+    <link
+      rel="stylesheet"
+      href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.0/css/all.min.css"
+    />
+  </head>
+  <body>
+    <!-- LOADING SCREEN -->
+    <div id="loader" class="loader">
+      <div class="loader-inner">
+        <div class="loader-logo">
+          <img class="brand-logo brand-logo-loader" src="logo.svg" alt="Alfalak Super Market" />
+          <div class="loader-brand">Alfalak <span>Super Market</span></div>
+        </div>
+        <div class="loader-bar"><div class="loader-progress"></div></div>
+        <p class="loader-text">Loading your premium experience...</p>
+      </div>
+    </div>
+
+    <!-- NOTIFICATION TOAST -->
+    <div id="toast" class="toast"></div>
+
+    <!-- CART SIDEBAR -->
+    <div id="cartOverlay" class="cart-overlay" onclick="toggleCart()"></div>
+    <div id="cartSidebar" class="cart-sidebar">
+      <div class="cart-header">
+        <h3>
+          <i class="fas fa-shopping-cart"></i> My Cart
+          <span id="cartCountBadge" class="cart-badge">0</span>
+        </h3>
+        <button class="cart-close" onclick="toggleCart()" aria-label="Close cart" title="Close cart">
+          <i class="fas fa-times"></i>
+        </button>
+      </div>
+      <div id="cartItems" class="cart-items"></div>
+      <div class="cart-footer">
+        <div class="cart-total">
+          <span>Total:</span>
+          <span id="cartTotal" class="cart-total-amount">SAR 0.00</span>
+        </div>
+        <div class="payment-methods">
+          <p>Payment Method</p>
+          <div class="payment-options">
+            <label class="payment-option">
+              <input type="radio" name="paymentMethod" value="Visa" checked onchange="setPaymentMethod(event)" />
+              <i class="fab fa-cc-visa"></i> Visa
+            </label>
+            <label class="payment-option">
+              <input type="radio" name="paymentMethod" value="Mada" onchange="setPaymentMethod(event)" />
+              <i class="fas fa-credit-card"></i> Mada
+            </label>
+            <label class="payment-option">
+              <input type="radio" name="paymentMethod" value="CSE" onchange="setPaymentMethod(event)" />
+              <i class="fas fa-university"></i> CSE
+            </label>
+            <label class="payment-option">
+              <input type="radio" name="paymentMethod" value="Cash on Delivery" onchange="setPaymentMethod(event)" />
+              <i class="fas fa-hand-holding-dollar"></i> Cash on Delivery
+            </label>
+          </div>
+          <div class="selected-payment-summary">
+            <strong>Selected:</strong> <span id="selectedPaymentLabel">Visa</span>
+          </div>
+        </div>
+        <button class="btn-order-details" onclick="showOrderDetailsModal()">
+          <i class="fas fa-file-alt"></i> Order Details & Payments
+        </button>
+        <button class="btn-checkout" onclick="checkout()">
+          <i class="fas fa-lock"></i> Secure Checkout
+        </button>
+        <button class="btn-continue" onclick="toggleCart()">
+          Continue Shopping
+        </button>
+      </div>
+    </div>
+
+    <div id="orderDetailsModal" class="modal-overlay" onclick="closeOrderDetailsModal(event)">
+      <div class="modal-box order-details-box" onclick="event.stopPropagation()">
+        <button class="modal-close" onclick="closeOrderDetailsModal()" aria-label="Close order details" title="Close order details">
+          <i class="fas fa-times"></i>
+        </button>
+        <div class="order-details-header">
+          <h2>Order Details & Payments</h2>
+          <p>Save your delivery information and preferred payment method for faster checkout.</p>
+        </div>
+        <form id="orderDetailsForm" class="order-details-form" onsubmit="saveOrderDetailsAndPayment(event)">
+          <div class="order-details-grid">
+            <div class="order-details-field">
+              <label for="orderCustomerName">Full Name</label>
+              <input id="orderCustomerName" name="orderCustomerName" required />
+            </div>
+            <div class="order-details-field">
+              <label for="orderCustomerPhone">Phone Number</label>
+              <input id="orderCustomerPhone" name="orderCustomerPhone" required />
+            </div>
+            <div class="order-details-field full-width">
+              <label for="orderDeliveryAddress">Delivery Address <span aria-hidden="true">(choose on map)</span></label>
+              <textarea id="orderDeliveryAddress" name="orderDeliveryAddress" rows="3" required></textarea>
+              <button type="button" class="btn-checkout location-action" onclick="useCurrentLocation()">Use Current Location</button>
+              <button type="button" class="btn-checkout location-action" onclick="chooseLocationOnMap()">Choose From Map</button>
+              <span id="locationStatus" class="location-status">Tap to auto-fill current address or choose from map.</span>
+              <a id="locationMapLink" href="#" target="_blank" class="location-map-link hidden">Open location map</a>
+              <input type="hidden" id="orderLatitude" name="orderLatitude" />
+              <input type="hidden" id="orderLongitude" name="orderLongitude" />
+            </div>
+            <div class="order-details-field full-width">
+              <label>Preferred Payment Method</label>
+              <div class="payment-options order-payment-options">
+                <label class="payment-option">
+                  <input type="radio" name="orderPaymentMethod" value="Visa" checked onchange="setPaymentMethod(event)" />
+                  <i class="fab fa-cc-visa"></i> Visa
+                </label>
+                <label class="payment-option">
+                  <input type="radio" name="orderPaymentMethod" value="Mada" onchange="setPaymentMethod(event)" />
+                  <i class="fas fa-credit-card"></i> Mada
+                </label>
+                <label class="payment-option">
+                  <input type="radio" name="orderPaymentMethod" value="CSE" onchange="setPaymentMethod(event)" />
+                  <i class="fas fa-university"></i> CSE
+                </label>
+                <label class="payment-option">
+                  <input type="radio" name="orderPaymentMethod" value="Cash on Delivery" onchange="setPaymentMethod(event)" />
+                  <i class="fas fa-hand-holding-dollar"></i> Cash on Delivery
+                </label>
+              </div>
+            </div>
+            <div class="order-details-field full-width">
+              <label class="checkbox-row">
+                <input type="checkbox" id="savePaymentAsDefault" />
+                <span>Save this payment method as my default</span>
+              </label>
+            </div>
+          </div>
+          <div class="order-details-actions">
+            <button type="submit" class="btn-checkout">Save Details</button>
+          </div>
+        </form>
+      </div>
+    </div>
+
+    <!-- ORDER MAP PICKER MODAL -->
+    <div id="mapPickerModal" class="modal-overlay" onclick="closeMapPicker(event)">
+      <div class="modal-box map-picker-box" onclick="event.stopPropagation()">
+        <button class="modal-close" onclick="closeMapPicker()" aria-label="Close map picker" title="Close map picker">
+          <i class="fas fa-times"></i>
+        </button>
+        <div class="order-details-header">
+          <h2>Choose Delivery Location</h2>
+          <p>Use your current location, then drag the marker or click the map to select the exact delivery point.</p>
+        </div>
+        <button type="button" class="btn-checkout map-current-location" onclick="centerMapOnCurrentLocation()"><i class="fas fa-location-crosshairs"></i> Use My Current Location</button>
+        <div id="mapPicker" class="map-picker"></div>
+        <div class="map-summary">
+          <p><strong>Selected address:</strong></p>
+          <p id="mapAddressPreview" class="map-address-preview">Move the marker to choose a location.</p>
+          <p id="mapLocationStatus" class="location-status">Click the map or drag the pin to update the address.</p>
+        </div>
+        <div class="order-details-actions">
+          <button type="button" class="btn-checkout" onclick="confirmMapLocation()">Confirm Delivery Location</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- WISHLIST SIDEBAR -->
+    <div
+      id="wishlistOverlay"
+      class="cart-overlay"
+      onclick="toggleWishlist()"
+    ></div>
+    <div id="wishlistSidebar" class="cart-sidebar wishlist-sidebar">
+      <div class="cart-header">
+        <h3>
+          <i class="fas fa-heart"></i> My Wishlist
+          <span id="wishlistCountBadge" class="cart-badge wish-badge">0</span>
+        </h3>
+        <button class="cart-close" onclick="toggleWishlist()" aria-label="Close wishlist" title="Close wishlist">
+          <i class="fas fa-times"></i>
+        </button>
+      </div>
+      <div id="wishlistItems" class="cart-items"></div>
+    </div>
+
+    <!-- SEARCH OVERLAY -->
+    <div id="searchOverlay" class="search-overlay">
+      <div class="search-container">
+        <div class="search-box-large">
+          <i class="fas fa-search search-icon-large"></i>
+          <input
+            type="text"
+            id="searchInputLarge"
+            placeholder="Search for products, brands, categories..."
+            oninput="liveSearch(this.value)"
+          />
+          <button class="search-close-btn" onclick="closeSearch()" aria-label="Close search" title="Close search">
+            <i class="fas fa-times"></i>
+          </button>
+        </div>
+        <div id="searchSuggestions" class="search-suggestions"></div>
+        <div id="searchResults" class="search-results-grid"></div>
+      </div>
+    </div>
+
+    <!-- PRODUCT MODAL -->
+    <div id="productModal" class="modal-overlay" onclick="closeModal(event)">
+      <div class="modal-box" id="modalBox">
+        <button class="modal-close" onclick="closeProductModal()" aria-label="Close product details" title="Close product details">
+          <i class="fas fa-times"></i>
+        </button>
+        <div id="modalContent"></div>
+      </div>
+    </div>
+
+    <!-- AUTH MODAL -->
+    <div id="authModal" class="modal-overlay" onclick="closeAuthModal(event)">
+      <div class="modal-box auth-box" onclick="event.stopPropagation()">
+        <button class="modal-close" onclick="closeAuthModal()" aria-label="Close account dialog" title="Close account dialog">
+          <i class="fas fa-times"></i>
+        </button>
+        <div class="auth-header">
+          <h2 id="authTitle">Welcome Back</h2>
+          <p id="authSubtitle">Login with email or phone to access your account.</p>
+        </div>
+        <div class="auth-tabs">
+          <button class="auth-tab active" data-tab="login" onclick="toggleAuthTab('login')">Login</button>
+          <button class="auth-tab" data-tab="register" onclick="toggleAuthTab('register')">Register</button>
+        </div>
+        <form id="authForm" class="auth-form" onsubmit="submitAuthForm(event)">
+          <div id="loginFields">
+            <div class="auth-input-group">
+              <label for="authIdentifier">Email or Phone</label>
+              <input type="text" id="authIdentifier" placeholder="Email or phone" required />
+            </div>
+            <div class="auth-input-group">
+              <label for="authPassword">Password</label>
+              <input type="password" id="authPassword" placeholder="Password" required />
+            </div>
+          </div>
+          <div id="registerFields" class="hidden">
+            <div class="auth-input-group">
+              <label for="authName">Full Name</label>
+              <input type="text" id="authName" placeholder="Full name" />
+            </div>
+            <div class="auth-input-group">
+              <label for="authEmail">Email Address</label>
+              <input type="email" id="authEmail" placeholder="example@mail.com" />
+            </div>
+            <div class="auth-input-group">
+              <label for="authPhone">Phone Number</label>
+              <input type="text" id="authPhone" placeholder="+966 5XX XXX XXXX" />
+            </div>
+            <div class="auth-input-group">
+              <label for="authRole">Account Type</label>
+              <select id="authRole">
+                <option value="customer">Customer</option>
+                <option value="seller">Seller</option>
+                <option value="admin">Admin</option>
+              </select>
+            </div>
+            <div class="auth-input-group">
+              <label for="authPasswordRegister">Password</label>
+              <input type="password" id="authPasswordRegister" placeholder="Password" />
+            </div>
+          </div>
+          <button type="submit" class="btn-auth-submit" id="authSubmitBtn">Login</button>
+          <p class="auth-switch-text" id="authSwitchText">Don’t have an account? <span onclick="toggleAuthTab('register')">Register now</span></p>
+        </form>
+      </div>
+    </div>
+
+    <!-- MEMBERSHIP MODAL -->
+    <div id="membershipModal" class="modal-overlay" onclick="closeMembershipModal(event)">
+      <div class="modal-box membership-box" onclick="event.stopPropagation()">
+        <button class="modal-close" onclick="closeMembershipModal()" aria-label="Close membership dialog" title="Close membership dialog">
+          <i class="fas fa-times"></i>
+        </button>
+        <div class="membership-header">
+          <h2>Alfalak Membership & Rewards</h2>
+          <p>Register your details, earn credit points, and check the Top 10 Members Leaderboard.</p>
+          
+          <div class="membership-stats-bar">
+            <div class="stat-badge"><i class="fas fa-users"></i> <span id="totalMembersCount">Total Members: 10</span></div>
+            <div class="stat-badge gold-badge"><i class="fas fa-star"></i> <span id="myCreditPointsCount">Your Points: --</span></div>
+          </div>
+
+          <!-- Tabs Navigation -->
+          <div class="membership-nav-tabs">
+            <button class="membership-tab-btn active" onclick="switchMembershipTab('card')"><i class="fas fa-id-card"></i> My Card</button>
+            <button class="membership-tab-btn" onclick="switchMembershipTab('leaderboard')"><i class="fas fa-trophy"></i> Top 10 Members</button>
+            <button class="membership-tab-btn" onclick="switchMembershipTab('rules')"><i class="fas fa-coins"></i> Point Rules</button>
+          </div>
+        </div>
+
+        <!-- TAB 1: CARD CREATION & PREVIEW -->
+        <div id="membershipTabCard" class="membership-tab-content active">
+          <div class="membership-layout">
+            <form id="membershipForm" class="membership-form" onsubmit="submitMembershipForm(event)">
+              <div class="auth-input-group">
+                <label for="memberName">Full Name</label>
+                <input type="text" id="memberName" placeholder="Enter full name" required />
+              </div>
+              <div class="auth-input-group">
+                <label for="memberEmail">Email</label>
+                <input type="email" id="memberEmail" placeholder="Enter email" required />
+              </div>
+              <div class="auth-input-group">
+                <label for="memberPhone">Phone Number</label>
+                <input type="text" id="memberPhone" placeholder="Enter phone number" required />
+              </div>
+              <div class="auth-input-group">
+                <label for="memberDob">Date of Birth</label>
+                <input type="date" id="memberDob" required />
+              </div>
+              <div class="auth-input-group">
+                <label for="memberAddress">Address</label>
+                <input type="text" id="memberAddress" placeholder="Enter address" required />
+              </div>
+              <div class="auth-input-group">
+                <label for="memberPlan">Membership Plan</label>
+                <select id="memberPlan">
+                  <option value="Basic">Basic</option>
+                  <option value="Premium">Premium</option>
+                  <option value="VIP">VIP</option>
+                </select>
+              </div>
+              <button type="submit" class="btn-auth-submit">Create Card</button>
+            </form>
+            <div id="membershipCardPreview" class="membership-card-preview">
+              <div class="membership-card-placeholder">
+                <i class="fas fa-id-card"></i>
+                <p>Your membership card will appear here after registration.</p>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- TAB 2: TOP 10 LEADERBOARD -->
+        <div id="membershipTabLeaderboard" class="membership-tab-content">
+          <div class="leaderboard-container">
+            <h3 class="leaderboard-title"><i class="fas fa-crown"></i> Top 10 Members Leaderboard</h3>
+            <p class="leaderboard-subtitle">Earn credit points with every order & review to rise on the leaderboard!</p>
+            <div id="leaderboardList" class="leaderboard-list">
+              <!-- Rendered via JS -->
+            </div>
+          </div>
+        </div>
+
+        <!-- TAB 3: POINT RULES -->
+        <div id="membershipTabRules" class="membership-tab-content">
+          <div class="rules-container">
+            <h3><i class="fas fa-info-circle"></i> How Credit Points Work</h3>
+            <div class="rules-grid">
+              <div class="rule-card">
+                <div class="rule-icon"><i class="fas fa-shopping-bag"></i></div>
+                <div class="rule-info">
+                  <h4>Order Bonus (+5 Points)</h4>
+                  <p>For every <strong>1,000 SAR</strong> ordered by a customer, <strong>5 Credit Points</strong> are added automatically to your membership card!</p>
+                  <div class="rule-tag">+5 Points per 1,000 SAR</div>
+                </div>
+              </div>
+
+              <div class="rule-card">
+                <div class="rule-icon"><i class="fas fa-star"></i></div>
+                <div class="rule-info">
+                  <h4>Review Bonus (+1 Point)</h4>
+                  <p>Share your valuable feedback! Submit a review on any product and get <strong>1 Credit Point</strong> added instantly.</p>
+                  <div class="rule-tag">+1 Point per Review</div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+      </div>
+    </div>
+
+    <!-- HEADER -->
+    <header class="header" id="header">
+      <!-- Top Bar -->
+      <div class="top-bar">
+        <div class="top-bar-left">
+          <i class="fas fa-map-marker-alt"></i>
+          <span>Deliver to <strong>Riyadh, Saudi Arabia</strong></span>
+        </div>
+        <div class="top-bar-center">
+          <div class="ticker-text" role="status">
+            🎉 FREE Delivery on orders above SAR 99 | ⚡ Flash Sale: Up to 70%
+            OFF | 🌟 New Arrivals Every Day | 🎁 Exclusive Members Deals
+          </div>
+        </div>
+        <div class="top-bar-right">
+          <div class="lang-selector">
+            <button class="lang-toggle" id="langToggle" onclick="toggleLanguageMenu()">
+              <i class="fas fa-globe"></i> <span id="langLabel">English</span>
+            </button>
+            <div class="lang-menu" id="langMenu">
+              <button class="lang-option" onclick="setLanguage('en')">English</button>
+              <button class="lang-option" onclick="setLanguage('ar')">العربية</button>
+              <button class="lang-option" onclick="setLanguage('fr')">Français</button>
+              <button class="lang-option" onclick="setLanguage('tr')">Türkçe</button>
+              <button class="lang-option" onclick="setLanguage('hi')">हिन्दी</button>
+            </div>
+          </div>
+          <button class="dark-toggle" id="darkToggle" onclick="toggleDark()" aria-label="Toggle dark mode" title="Toggle dark mode">
+            <i class="fas fa-moon"></i>
+          </button>
+        </div>
+      </div>
+
+      <!-- Main Nav -->
+      <nav class="main-nav">
+        <div class="nav-logo" onclick="scrollToTop()">
+          <img class="brand-logo brand-logo-header" src="logo.svg" alt="Alfalak Super Market" />
+          <div class="logo-text">
+            <span class="logo-main">Alfalak</span>
+            <span class="logo-sub">Super Market</span>
+          </div>
+        </div>
+
+        <div class="search-bar" id="searchBar">
+          <div class="search-category-select">
+            <select id="categoryFilter" aria-label="Product category">
+              <option>All</option>
+              <option>Electronics</option>
+              <option>Groceries</option>
+              <option>Fashion</option>
+              <option>Beauty</option>
+              <option>Home</option>
+              <option>Sports</option>
+            </select>
+            <i class="fas fa-chevron-down"></i>
+          </div>
+          <input
+            type="text"
+            id="searchInput"
+            placeholder="Search products, brands, categories..."
+            onfocus="openSearch()"
+          />
+          <button class="search-btn" onclick="openSearch()" aria-label="Search products" title="Search products">
+            <i class="fas fa-search"></i>
+          </button>
+        </div>
+
+        <div class="nav-actions">
+          <button
+            class="nav-btn"
+            id="notifBtn"
+            onclick="showToast('🔔 No new notifications', 'info')"
+          >
+            <i class="fas fa-bell"></i>
+            <span class="nav-badge notif-badge">3</span>
+            <span class="nav-label">Alerts</span>
+          </button>
+          <button class="nav-btn" onclick="toggleWishlist()">
+            <i class="fas fa-heart"></i>
+            <span class="nav-badge wish-count" id="wishCount">0</span>
+            <span class="nav-label">Wishlist</span>
+          </button>
+          <button class="nav-btn" onclick="toggleCart()">
+            <i class="fas fa-shopping-cart"></i>
+            <span class="nav-badge cart-count" id="cartCount">0</span>
+            <span class="nav-label">Cart</span>
+          </button>
+          <button class="nav-btn" onclick="window.location.href='account-dashboard.html'">
+            <i class="fas fa-list-check"></i>
+            <span class="nav-label">Orders</span>
+          </button>
+          <button class="nav-btn membership-btn" onclick="showMembershipModal()">
+            <i class="fas fa-id-card"></i>
+            <span class="nav-label">Membership</span>
+          </button>
+          <button class="nav-btn user-btn" onclick="showUserMenu()">
+            <i class="fas fa-user-circle"></i>
+            <span class="nav-label">Account</span>
+          </button>
+          <button class="mobile-menu-btn" onclick="toggleMobileMenu()" aria-label="Open menu" title="Open menu">
+            <i class="fas fa-bars"></i>
+          </button>
+        </div>
+      </nav>
+
+      <!-- Category Nav -->
+      <div class="category-nav" id="categoryNav">
+        <div class="cat-nav-inner">
+          <button
+            class="cat-nav-btn active"
+            onclick="filterByCategory('all', this)"
+          >
+            <i class="fas fa-th-large"></i> All
+          </button>
+          <button
+            class="cat-nav-btn"
+            onclick="filterByCategory('electronics', this)"
+          >
+            <i class="fas fa-laptop"></i> Electronics
+          </button>
+          <button
+            class="cat-nav-btn"
+            onclick="filterByCategory('groceries', this)"
+          >
+            <i class="fas fa-shopping-basket"></i> Groceries
+          </button>
+          <button
+            class="cat-nav-btn"
+            onclick="filterByCategory('fashion', this)"
+          >
+            <i class="fas fa-tshirt"></i> Fashion
+          </button>
+          <button
+            class="cat-nav-btn"
+            onclick="filterByCategory('beauty', this)"
+          >
+            <i class="fas fa-spray-can"></i> Beauty
+          </button>
+          <button class="cat-nav-btn" onclick="filterByCategory('home', this)">
+            <i class="fas fa-couch"></i> Home & Living
+          </button>
+          <button
+            class="cat-nav-btn"
+            onclick="filterByCategory('sports', this)"
+          >
+            <i class="fas fa-dumbbell"></i> Sports
+          </button>
+          <button class="cat-nav-btn" onclick="filterByCategory('toys', this)">
+            <i class="fas fa-gamepad"></i> Toys
+          </button>
+          <button class="cat-nav-btn" onclick="filterByCategory('books', this)">
+            <i class="fas fa-book"></i> Books
+          </button>
+          <button
+            class="cat-nav-btn"
+            onclick="filterByCategory('automotive', this)"
+          >
+            <i class="fas fa-car"></i> Automotive
+          </button>
+          <button class="cat-nav-btn flash-btn" onclick="showFlashSale()">
+            <i class="fas fa-bolt"></i> Flash Sale ⚡
+          </button>
+        </div>
+      </div>
+    </header>
+
+    <!-- MOBILE MENU -->
+    <div id="mobileMenu" class="mobile-menu">
+      <div class="mobile-menu-header">
+        <span>Menu</span>
+        <button onclick="toggleMobileMenu()" aria-label="Close menu" title="Close menu">
+          <i class="fas fa-times"></i>
+        </button>
+      </div>
+      <div class="mobile-menu-body">
+        <a href="#" onclick="filterByCategory('all')"
+          ><i class="fas fa-th"></i> All Products</a
+        >
+        <a href="seller-dashboard.html"><i class="fas fa-store"></i> Seller Dashboard</a>
+        <a href="admin-dashboard.html"><i class="fas fa-chart-line"></i> Admin Dashboard</a>
+        <a href="#" onclick="filterByCategory('electronics')"
+          ><i class="fas fa-laptop"></i> Electronics</a
+        >
+        <a href="#" onclick="filterByCategory('groceries')"
+          ><i class="fas fa-shopping-basket"></i> Groceries</a
+        >
+        <a href="#" onclick="filterByCategory('fashion')"
+          ><i class="fas fa-tshirt"></i> Fashion</a
+        >
+        <a href="#" onclick="filterByCategory('beauty')"
+          ><i class="fas fa-spray-can"></i> Beauty</a
+        >
+        <a href="#" onclick="filterByCategory('home')"
+          ><i class="fas fa-couch"></i> Home & Living</a
+        >
+        <a href="#" onclick="filterByCategory('sports')"
+          ><i class="fas fa-dumbbell"></i> Sports</a
+        >
+        <a href="#" onclick="showFlashSale()"
+          ><i class="fas fa-bolt"></i> Flash Sale</a
+        >
+        <a href="#" onclick="toggleWishlist()"
+          ><i class="fas fa-heart"></i> Wishlist</a
+        >
+        <a href="#" onclick="toggleCart()"
+          ><i class="fas fa-cart-shopping"></i> Cart</a
+        >
+        <a href="order-tracking.html"
+          ><i class="fas fa-route"></i> Track Order</a
+        >
+        <a href="#" onclick="showMembershipModal()"
+          ><i class="fas fa-id-card"></i> Membership</a
+        >
+      </div>
+    </div>
+
+    <!-- MAIN CONTENT -->
+    <main class="main-content" id="mainContent">
+      <!-- HERO SECTION -->
+      <section class="hero-section" id="heroSection">
+        <div class="hero-slider" id="heroSlider">
+          <div
+            class="hero-slide hero-slide-primary active"
+          >
+            <div class="hero-content">
+              <div class="hero-badge" data-i18n="megaSale">🔥 Mega Sale</div>
+              <h1 class="hero-title" data-i18n="heroTitle">
+                Fresh Value,<br />Trusted
+                <span class="gradient-text">Everyday</span>
+              </h1>
+              <p class="hero-subtitle" data-i18n="heroSubtitle">
+                Your professional supermarket for quality groceries, essentials and smart lifestyle choices.<br />الفلك سوبر ماركت - تسوق بثقة وراحة
+              </p>
+              <div class="hero-stats">
+                <div class="stat">
+                  <strong>50K+</strong><span data-i18n="heroProducts">Products</span>
+                </div>
+                <div class="stat">
+                  <strong>2M+</strong><span data-i18n="heroCustomers">Customers</span>
+                </div>
+                <div class="stat">
+                  <strong>30min</strong><span data-i18n="heroDelivery">Delivery</span>
+                </div>
+              </div>
+              <div class="hero-btns">
+                <button class="btn-hero-primary" onclick="scrollToProducts()">
+                  <i class="fas fa-shopping-bag"></i> <span data-i18n="shopNow">Shop Now</span>
+                </button>
+                <button class="btn-hero-secondary" onclick="showFlashSale()">
+                  <i class="fas fa-bolt"></i> <span data-i18n="flashDeals">Flash Deals</span>
+                </button>
+                <button class="btn-hero-secondary" onclick="window.location.href='seller-dashboard.html'">
+                  <i class="fas fa-store"></i> Become a Seller
+                </button>
+              </div>
+            </div>
+            <div class="hero-visual">
+              <div class="floating-cards">
+                <div class="float-card fc1">
+                  📱<span>iPhone 15 Pro</span><strong>SAR 4,299</strong>
+                </div>
+                <div class="float-card fc2">
+                  🎧<span>AirPods Pro</span><strong>SAR 899</strong>
+                </div>
+                <div class="float-card fc3">
+                  💻<span>MacBook Air</span><strong>SAR 5,499</strong>
+                </div>
+                <div class="float-card fc4">
+                  👟<span>Nike Air Max</span><strong>SAR 699</strong>
+                </div>
+              </div>
+            </div>
+          </div>
+          <div
+            class="hero-slide hero-slide-sale"
+          >
+            <div class="hero-content">
+              <div class="hero-badge" data-i18n="flashSaleBadge">⚡ Flash Sale - 24hrs only</div>
+              <h1 class="hero-title" data-i18n="flashSaleTitle">
+                Up to <span class="gradient-text-pink">70% OFF</span
+                ><br />Everything!
+              </h1>
+              <p class="hero-subtitle" data-i18n="flashSaleSubtitle">
+                Limited time offers on top brands<br />عروض محدودة على أفضل
+                الماركات
+              </p>
+              <div class="hero-countdown" id="countdown">
+                <div class="count-box">
+                  <span id="ch">00</span><label data-i18n="hours">Hours</label>
+                </div>
+                <div class="count-sep">:</div>
+                <div class="count-box">
+                  <span id="cm">00</span><label data-i18n="mins">Mins</label>
+                </div>
+                <div class="count-sep">:</div>
+                <div class="count-box">
+                  <span id="cs">00</span><label data-i18n="secs">Secs</label>
+                </div>
+              </div>
+              <button class="btn-hero-primary" onclick="showFlashSale()">
+                <i class="fas fa-bolt"></i> <span data-i18n="grabDeals">Grab Deals Now!</span>
+              </button>
+            </div>
+            <div class="hero-visual hero-visual-2">
+              <div class="sale-tag-float">70%</div>
+              <div class="sale-tag-float st2">50%</div>
+              <div class="sale-tag-float st3">30%</div>
+            </div>
+          </div>
+          <div
+            class="hero-slide hero-slide-delivery"
+          >
+            <div class="hero-content">
+              <div class="hero-badge" data-i18n="expressBadge">🚀 Express Delivery</div>
+              <h1 class="hero-title" data-i18n="expressTitle">
+                Delivered in<br /><span class="gradient-text-gold"
+                  >30 Minutes!</span
+                >
+              </h1>
+              <p class="hero-subtitle" data-i18n="expressSubtitle">
+                Groceries & Daily Essentials<br />توصيل سريع للمواد الغذائية
+              </p>
+              <button
+                class="btn-hero-primary"
+                onclick="filterByCategory('groceries')"
+              >
+                <i class="fas fa-shopping-basket"></i> <span data-i18n="orderGroceries">Order Groceries</span>
+              </button>
+            </div>
+          </div>
+        </div>
+        <div class="hero-dots" id="heroDots">
+          <button class="dot active" onclick="goToSlide(0)" aria-label="Show slide 1" title="Show slide 1"></button>
+          <button class="dot" onclick="goToSlide(1)" aria-label="Show slide 2" title="Show slide 2"></button>
+          <button class="dot" onclick="goToSlide(2)" aria-label="Show slide 3" title="Show slide 3"></button>
+        </div>
+        <button class="hero-arrow hero-prev" onclick="prevSlide()" aria-label="Previous slide" title="Previous slide">
+          <i class="fas fa-chevron-left"></i>
+        </button>
+        <button class="hero-arrow hero-next" onclick="nextSlide()" aria-label="Next slide" title="Next slide">
+          <i class="fas fa-chevron-right"></i>
+        </button>
+      </section>
+
+      <!-- QUICK CATEGORY ICONS -->
+      <section class="quick-cats section-padding">
+        <div class="container">
+          <div class="quick-cats-grid">
+            <div
+              class="qcat-item"
+              onclick="filterByCategory('electronics', null, true)"
+            >
+              <div class="qcat-icon">📱</div>
+              <span data-i18n="categoryElectronics">Electronics</span>
+            </div>
+            <div
+              class="qcat-item"
+              onclick="filterByCategory('groceries', null, true)"
+            >
+              <div class="qcat-icon">🛒</div>
+              <span data-i18n="categoryGroceries">Groceries</span>
+            </div>
+            <div
+              class="qcat-item"
+              onclick="filterByCategory('fashion', null, true)"
+            >
+              <div class="qcat-icon">👗</div>
+              <span data-i18n="categoryFashion">Fashion</span>
+            </div>
+            <div
+              class="qcat-item"
+              onclick="filterByCategory('beauty', null, true)"
+            >
+              <div class="qcat-icon">💄</div>
+              <span data-i18n="categoryBeauty">Beauty</span>
+            </div>
+            <div
+              class="qcat-item"
+              onclick="filterByCategory('home', null, true)"
+            >
+              <div class="qcat-icon">🛋️</div>
+              <span data-i18n="categoryHome">Home</span>
+            </div>
+            <div
+              class="qcat-item"
+              onclick="filterByCategory('sports', null, true)"
+            >
+              <div class="qcat-icon">⚽</div>
+              <span data-i18n="categorySports">Sports</span>
+            </div>
+            <div
+              class="qcat-item"
+              onclick="filterByCategory('toys', null, true)"
+            >
+              <div class="qcat-icon">🧸</div>
+              <span data-i18n="categoryToys">Toys</span>
+            </div>
+            <div
+              class="qcat-item"
+              onclick="filterByCategory('books', null, true)"
+            >
+              <div class="qcat-icon">📚</div>
+              <span data-i18n="categoryBooks">Books</span>
+            </div>
+            <div
+              class="qcat-item"
+              onclick="filterByCategory('automotive', null, true)"
+            >
+              <div class="qcat-icon">🚗</div>
+              <span data-i18n="categoryAutomotive">Automotive</span>
+            </div>
+            <div class="qcat-item" onclick="showFlashSale()">
+              <div class="qcat-icon flash-icon">⚡</div>
+              <span data-i18n="flashSaleQuick">Flash Sale</span>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- PROMO BANNERS -->
+      <section class="promo-banners section-padding">
+        <div class="container">
+          <div class="promo-grid">
+            <div
+              class="promo-card promo-1"
+              onclick="filterByCategory('electronics', null, true)"
+            >
+              <div class="promo-content">
+                <span class="promo-tag" data-i18n="promoTechTag">Up to 60% OFF</span>
+                <h3 data-i18n="promoTechTitle">Tech Zone</h3>
+                <p data-i18n="promoTechText">Latest Gadgets & Electronics</p>
+                <button><span data-i18n="promoTechBtn">Shop Now</span> <i class="fas fa-arrow-right"></i></button>
+              </div>
+              <div class="promo-emoji">💻📱🎮</div>
+            </div>
+            <div
+              class="promo-card promo-2"
+              onclick="filterByCategory('groceries', null, true)"
+            >
+              <div class="promo-content">
+                <span class="promo-tag" data-i18n="promoGroceryTag">30min Delivery</span>
+                <h3 data-i18n="promoGroceryTitle">Fresh Market</h3>
+                <p data-i18n="promoGroceryText">Farm Fresh Groceries Daily</p>
+                <button><span data-i18n="promoGroceryBtn">Order Now</span> <i class="fas fa-arrow-right"></i></button>
+              </div>
+              <div class="promo-emoji">🥦🍅🥕</div>
+            </div>
+            <div
+              class="promo-card promo-3"
+              onclick="filterByCategory('fashion', null, true)"
+            >
+              <div class="promo-content">
+                <span class="promo-tag" data-i18n="promoFashionTag">New Season</span>
+                <h3 data-i18n="promoFashionTitle">Fashion Hub</h3>
+                <p data-i18n="promoFashionText">Top Brands & Latest Trends</p>
+                <button><span data-i18n="promoFashionBtn">Explore</span> <i class="fas fa-arrow-right"></i></button>
+              </div>
+              <div class="promo-emoji">👗👠💍</div>
+            </div>
+            <div class="promo-card promo-4" onclick="showFlashSale()">
+              <div class="promo-content">
+                <span class="promo-tag" data-i18n="promoFlashTag">⚡ Today Only</span>
+                <h3 data-i18n="promoFlashTitle">Flash Sale</h3>
+                <p data-i18n="promoFlashText">Unbeatable Prices for 24hrs</p>
+                <button><span data-i18n="promoFlashBtn">Grab Deal</span> <i class="fas fa-bolt"></i></button>
+              </div>
+              <div class="promo-emoji">🔥💥⚡</div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- FLASH SALE SECTION -->
+      <section class="flash-sale-section section-padding" id="flashSaleSection">
+        <div class="container">
+          <div class="section-header">
+            <div class="section-title-group">
+              <h2 class="section-title">
+                <i class="fas fa-bolt flash-icon-title"></i> <span data-i18n="flashSectionTitle">Flash Sale</span>
+              </h2>
+              <p class="section-sub" data-i18n="flashSectionSub">Hurry! Limited quantities available</p>
+            </div>
+            <div class="flash-timer" id="flashTimer">
+              <i class="fas fa-clock"></i>
+              <span data-i18n="endsIn">Ends in:</span> <span id="fh">08</span>:<span id="fm">43</span>:<span
+                id="fs"
+                >22</span
+              >
+            </div>
+          </div>
+          <div class="products-grid flash-grid" id="flashProducts"></div>
+        </div>
+      </section>
+
+      <!-- FEATURES STRIP -->
+      <section class="features-strip">
+        <div class="container">
+          <div class="features-grid">
+            <div class="feature-item">
+              <div class="feature-icon">🚚</div>
+              <div class="feature-text">
+                <strong data-i18n="featureDeliveryTitle">Free Delivery</strong>
+                <span data-i18n="featureDeliveryText">On orders above SAR 99</span>
+              </div>
+            </div>
+            <div class="feature-item">
+              <div class="feature-icon">⚡</div>
+              <div class="feature-text">
+                <strong data-i18n="featureExpressTitle">Express 30min</strong>
+                <span data-i18n="featureExpressText">Same-day delivery</span>
+              </div>
+            </div>
+            <div class="feature-item">
+              <div class="feature-icon">🔒</div>
+              <div class="feature-text">
+                <strong data-i18n="featureSecureTitle">Secure Payment</strong>
+                <span data-i18n="featureSecureText">100% safe transactions</span>
+              </div>
+            </div>
+            <div class="feature-item">
+              <div class="feature-icon">↩️</div>
+              <div class="feature-text">
+                <strong data-i18n="featureReturnsTitle">Easy Returns</strong>
+                <span data-i18n="featureReturnsText">30-day hassle-free returns</span>
+              </div>
+            </div>
+            <div class="feature-item">
+              <div class="feature-icon">🏆</div>
+              <div class="feature-text">
+                <strong data-i18n="featureGenuineTitle">100% Genuine</strong>
+                <span data-i18n="featureGenuineText">Authentic products only</span>
+              </div>
+            </div>
+            <div class="feature-item">
+              <div class="feature-icon">📞</div>
+              <div class="feature-text">
+                <strong>24/7 Support</strong>
+                <span>Always here to help</span>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- TRENDING NOW -->
+      <section class="trending-section section-padding">
+        <div class="container">
+          <div class="section-header">
+            <div class="section-title-group">
+              <h2 class="section-title">🔥 Trending Now</h2>
+              <p class="section-sub">Most popular products this week</p>
+            </div>
+            <div class="section-tabs">
+                  <button aria-label="Download from the App Store" title="Download from the App Store"
+                class="tab-btn active"
+                onclick="switchTab('trending', 'all', this)"
+              >
+                All
+              </button>
+                  <button aria-label="Download from Google Play" title="Download from Google Play"
+                class="tab-btn"
+                onclick="switchTab('trending', 'electronics', this)"
+              >
+                Electronics
+              </button>
+              <button
+                class="tab-btn"
+                onclick="switchTab('trending', 'fashion', this)"
+              >
+                Fashion
+              </button>
+              <button
+                class="tab-btn"
+                onclick="switchTab('trending', 'beauty', this)"
+              >
+                Beauty
+              </button>
+            </div>
+          </div>
+          <div class="products-grid" id="trendingProducts"></div>
+        </div>
+      </section>
+
+      <!-- BRAND SPOTLIGHT -->
+      <section class="brands-section section-padding">
+        <div class="container">
+          <h2 class="section-title text-center">🏆 Top Brands</h2>
+          <div class="brands-marquee">
+            <div class="brands-track">
+              <button class="brand-chip" onclick="filterByBrand('Apple', this)">Apple</button>
+              <button class="brand-chip" onclick="filterByBrand('Samsung', this)">Samsung</button>
+              <button class="brand-chip" onclick="filterByBrand('Nike', this)">Nike</button>
+              <button class="brand-chip" onclick="filterByBrand('Adidas', this)">Adidas</button>
+              <button class="brand-chip" onclick="filterByBrand('L\'Oréal', this)">L'Oréal</button>
+              <button class="brand-chip" onclick="filterByBrand('Sony', this)">Sony</button>
+              <button class="brand-chip" onclick="filterByBrand('IKEA', this)">IKEA</button>
+              <button class="brand-chip" onclick="filterByBrand('Dyson', this)">Dyson</button>
+              <button class="brand-chip" onclick="filterByBrand('LG', this)">LG</button>
+              <button class="brand-chip" onclick="filterByBrand('Huawei', this)">Huawei</button>
+              <button class="brand-chip" onclick="filterByBrand('Puma', this)">Puma</button>
+              <button class="brand-chip" onclick="filterByBrand('Dior', this)">Dior</button>
+              <button class="brand-chip" onclick="filterByBrand('Apple', this)">Apple</button>
+              <button class="brand-chip" onclick="filterByBrand('Samsung', this)">Samsung</button>
+              <button class="brand-chip" onclick="filterByBrand('Nike', this)">Nike</button>
+              <button class="brand-chip" onclick="filterByBrand('Adidas', this)">Adidas</button>
+              <button class="brand-chip" onclick="filterByBrand('L\'Oréal', this)">L'Oréal</button>
+              <button class="brand-chip" onclick="filterByBrand('Sony', this)">Sony</button>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ALL PRODUCTS SECTION -->
+      <section
+        class="all-products-section section-padding"
+        id="productsSection"
+      >
+        <div class="container">
+          <div class="section-header products-header">
+            <div class="section-title-group">
+              <h2 class="section-title" id="productsSectionTitle">
+                🛍️ <span data-i18n="allProductsTitle">All Products</span>
+              </h2>
+              <p class="section-sub" id="productsSectionSub">
+                Discover thousands of products
+              </p>
+            </div>
+            <div class="products-controls">
+              <div class="sort-control">
+                <label>Sort by:</label>
+                <select id="sortSelect" onchange="sortProducts(this.value)" aria-label="Sort products">
+                  <option value="default">Default</option>
+                  <option value="price-low">Price: Low to High</option>
+                  <option value="price-high">Price: High to Low</option>
+                  <option value="rating">Top Rated</option>
+                  <option value="newest">Newest First</option>
+                  <option value="discount">Best Discount</option>
+                </select>
+              </div>
+              <div class="view-toggle">
+                <button
+                  class="view-btn active"
+                  id="gridViewBtn"
+                  onclick="setView('grid')"
+                  aria-label="Grid view"
+                  title="Grid view"
+                >
+                  <i class="fas fa-th"></i>
+                </button>
+                <button
+                  class="view-btn"
+                  id="listViewBtn"
+                  onclick="setView('list')"
+                  aria-label="List view"
+                  title="List view"
+                >
+                  <i class="fas fa-list"></i>
+                </button>
+              </div>
+            </div>
+          </div>
+
+          <!-- FILTER PANEL -->
+          <div class="filter-panel">
+            <div class="filter-group">
+              <label>Price Range:</label>
+              <input
+                type="range"
+                id="priceRange"
+                aria-label="Maximum price"
+                min="0"
+                max="10000"
+                value="10000"
+                step="100"
+                oninput="filterByPrice(this.value)"
+              />
+              <span><span id="priceRangePrefix">Up to SAR</span> <strong id="priceRangeValue">10000</strong></span>
+            </div>
+            <div class="filter-group">
+              <label>Min Rating:</label>
+              <select id="ratingFilter" onchange="applyFilters()" aria-label="Minimum rating">
+                <option value="0">All Ratings</option>
+                <option value="4">4★ & above</option>
+                <option value="3">3★ & above</option>
+              </select>
+            </div>
+            <div class="filter-group">
+              <label>
+                <input
+                  type="checkbox"
+                  id="inStockFilter"
+                  onchange="applyFilters()"
+                />
+                <span id="inStockLabel">In Stock Only</span>
+              </label>
+            </div>
+            <div class="filter-group">
+              <label>
+                <input
+                  type="checkbox"
+                  id="discountFilter"
+                  onchange="applyFilters()"
+                />
+                <span id="discountLabel">On Sale</span>
+              </label>
+            </div>
+            <button class="filter-reset" onclick="resetFilters()">
+              <i class="fas fa-redo"></i> Reset
+            </button>
+          </div>
+
+          <div class="products-grid" id="allProducts"></div>
+          <div id="loadMoreContainer" class="load-more-container">
+            <button class="btn-load-more" onclick="loadMore()">
+              <i class="fas fa-plus"></i> Load More Products
+            </button>
+          </div>
+        </div>
+      </section>
+
+      <!-- TESTIMONIALS -->
+      <section class="testimonials-section section-padding">
+        <div class="container">
+          <h2 class="section-title text-center">💬 What Our Customers Say</h2>
+          <div class="testimonials-grid">
+            <div class="testimonial-card">
+              <div class="test-avatar">👨‍💼</div>
+              <div class="test-stars">★★★★★</div>
+              <p>
+                "Best online shopping experience in Saudi Arabia! Faster than
+                Noon and better prices than Temu. Highly recommended!"
+              </p>
+              <strong>Ahmed Al-Rashidi</strong>
+              <span>Riyadh, Saudi Arabia</span>
+            </div>
+            <div class="testimonial-card">
+              <div class="test-avatar">👩‍🦱</div>
+              <div class="test-stars">★★★★★</div>
+              <p>
+                "Alfalak Super Market makes everyday shopping easy and reliable. The delivery is quick and the service feels truly professional."
+              </p>
+              <strong>Fatima Al-Saud</strong>
+              <span>Jeddah, Saudi Arabia</span>
+            </div>
+            <div class="testimonial-card">
+              <div class="test-avatar">👨‍🦳</div>
+              <div class="test-stars">★★★★★</div>
+              <p>
+                "Amazing deals during flash sales! Got my phone at 50% off. The
+                return policy is very customer-friendly."
+              </p>
+              <strong>Mohammed Hassan</strong>
+              <span>Dammam, Saudi Arabia</span>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- APP DOWNLOAD BANNER -->
+      <section class="app-banner section-padding">
+        <div class="container">
+          <div class="app-banner-inner">
+            <div class="app-banner-content">
+              <h2>📱 Download the App</h2>
+              <p>Shop anytime, anywhere with the Alfalak Super Market mobile app</p>
+              <div class="app-btns">
+                <button
+                  class="app-store-btn"
+                  onclick="showToast('📱 App Store link coming soon!', 'info')"
+                >
+                  <i class="fab fa-apple"></i>
+                  <span><small>Download on the</small>App Store</span>
+                </button>
+                <button
+                  class="app-store-btn"
+                  onclick="showToast('📱 Play Store link coming soon!', 'info')"
+                >
+                  <i class="fab fa-google-play"></i>
+                  <span><small>Get it on</small>Google Play</span>
+                </button>
+              </div>
+            </div>
+            <div class="app-banner-visual">
+              <div class="phone-mockup">📱</div>
+            </div>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <!-- FOOTER -->
+    <footer class="footer">
+      <div class="container">
+        <div class="footer-grid">
+          <div class="footer-brand">
+            <div class="footer-logo"><img class="brand-logo brand-logo-footer" src="logo.svg" alt="Alfalak Super Market" /> <span>Alfalak Super Market</span></div>
+            <p>
+              A trusted Saudi supermarket for quality essentials, fresh groceries,
+              and reliable everyday shopping experiences.
+            </p>
+            <div class="footer-social">
+              <a
+                href="#"
+                aria-label="Facebook"
+                title="Facebook"
+                onclick="showToast('📘 Facebook page coming soon!', 'info')"
+                ><i class="fab fa-facebook"></i
+              ></a>
+              <a
+                href="#"
+                aria-label="Instagram"
+                title="Instagram"
+                onclick="showToast('📸 Instagram coming soon!', 'info')"
+                ><i class="fab fa-instagram"></i
+              ></a>
+              <a href="#" aria-label="Twitter" title="Twitter" onclick="showToast('🐦 Twitter coming soon!', 'info')"
+                ><i class="fab fa-twitter"></i
+              ></a>
+              <a href="#" aria-label="YouTube" title="YouTube" onclick="showToast('📺 YouTube coming soon!', 'info')"
+                ><i class="fab fa-youtube"></i
+              ></a>
+              <a
+                href="#"
+                aria-label="WhatsApp"
+                title="WhatsApp"
+                onclick="showToast('💬 WhatsApp Business coming soon!', 'info')"
+                ><i class="fab fa-whatsapp"></i
+              ></a>
+            </div>
+          </div>
+          <div class="footer-col">
+            <h4>Quick Links</h4>
+            <ul>
+              <li><a href="#" onclick="scrollToProducts()" data-i18n="footerAllProducts">All Products</a></li>
+              <li><a href="#" onclick="showFlashSale()">Flash Sale</a></li>
+              <li>
+                <a
+                  href="#"
+                  onclick="filterByCategory('electronics', null, true)"
+                  data-i18n="footerElectronics">Electronics</a
+                >
+              </li>
+              <li>
+                <a href="#" onclick="filterByCategory('groceries', null, true)"
+                  data-i18n="footerGroceries">Groceries</a
+                >
+              </li>
+              <li>
+                <a href="#" onclick="filterByCategory('fashion', null, true)"
+                  data-i18n="footerFashion">Fashion</a
+                >
+              </li>
+            </ul>
+          </div>
+          <div class="footer-col">
+            <h4>Customer Service</h4>
+            <ul>
+              <li>
+                <a href="#" onclick="showToast('📞 Calling support...', 'info')"
+                  >Contact Us</a
+                >
+              </li>
+              <li>
+                <a
+                  href="order-tracking.html"
+                  >Track Order</a
+                >
+              </li>
+              <li>
+                <a
+                  href="#"
+                  onclick="showToast('↩️ Return policy loaded', 'info')"
+                  >Returns Policy</a
+                >
+              </li>
+              <li>
+                <a
+                  href="#"
+                  onclick="showToast('❓ FAQ page loading...', 'info')"
+                  >FAQ</a
+                >
+              </li>
+              <li>
+                <a
+                  href="#"
+                  onclick="showToast('🛡️ Warranty info loading...', 'info')"
+                  >Warranty</a
+                >
+              </li>
+            </ul>
+          </div>
+          <div class="footer-col">
+            <h4>About Alfalak</h4>
+            <ul>
+              <li>
+                <a
+                  href="#"
+                  onclick="showToast('ℹ️ About us page loading...', 'info')"
+                  >About Us</a
+                >
+              </li>
+              <li>
+                <a
+                  href="#"
+                  onclick="showToast('💼 Careers page loading...', 'info')"
+                  >Careers</a
+                >
+              </li>
+              <li>
+                <a href="#" onclick="showToast('🤝 Become a Seller', 'info')"
+                  >Sell With Us</a
+                >
+              </li>
+              <li>
+                <a href="#" onclick="showToast('🔒 Privacy Policy', 'info')"
+                  >Privacy Policy</a
+                >
+              </li>
+              <li>
+                <a href="#" onclick="showToast('📜 Terms loaded', 'info')"
+                  >Terms & Conditions</a
+                >
+              </li>
+            </ul>
+          </div>
+          <div class="footer-col">
+            <h4 data-i18n="newsletterTitle">Newsletter</h4>
+            <p>Get exclusive deals & new arrivals</p>
+            <div class="newsletter-form">
+              <input
+                type="email"
+                id="newsletterEmail"
+                placeholder="Your email address"
+              />
+              <button onclick="subscribeNewsletter()" aria-label="Subscribe to newsletter" title="Subscribe to newsletter">
+                <i class="fas fa-paper-plane"></i>
+              </button>
+            </div>
+            <div class="payment-icons">
+              <span>💳</span><span>🏦</span><span>📱</span><span>💰</span>
+              <p>Visa • Mastercard • Apple Pay • STC Pay • Mada • CSE</p>
+            </div>
+          </div>
+        </div>
+        <div class="footer-bottom">
+          <p>
+            © 2024 Alfalak Super Market. All Rights Reserved. | Built for
+            modern living in Saudi Arabia 🇸🇦
+          </p>
+          <p>الفلك سوبر ماركت - جميع الحقوق محفوظة</p>
+        </div>
+      </div>
+    </footer>
+
+    <!-- BACK TO TOP -->
+    <button class="back-to-top" id="backToTop" onclick="scrollToTop()" aria-label="Back to top" title="Back to top">
+      <i class="fas fa-arrow-up"></i>
+    </button>
+
+    <!-- FLOATING CART BUTTON -->
+    <button class="floating-cart" onclick="toggleCart()" id="floatingCart">
+      <i class="fas fa-shopping-cart"></i>
+      <span id="floatingCartCount" class="floating-count">0</span>
+    </button>
+
+    <script src="products.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/qrious/4.0.2/qrious.min.js" integrity="sha512-KwP49j6euHxAxUuVHVwXyD6O9VcuKP9SCOcKYxMnSpX4Y+S8UqfxDumQj3Enbt8A9kN5l0lf1r1knJyAZpYAEA==" crossorigin="anonymous" referrerpolicy="no-referrer"></script>
+    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" integrity="sha256-o9N1j7k0yEwdw6C2Ez+0U7C8zzhjZ6zv+T6nM6cI5hM=" crossorigin="" />
+    <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" integrity="sha256-p4xL5sTCBxAlPJb3T8yU0a1XItyDsy8YK6ctGQ0gB3k=" crossorigin=""></script>
+    <script src="script.js"></script>
+  </body>
+</html>
