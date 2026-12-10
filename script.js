@@ -390,7 +390,7 @@ function saveOrderDetailsAndPayment(event) {
   const name = document.getElementById('orderCustomerName').value.trim();
   const phone = document.getElementById('orderCustomerPhone').value.trim();
   const address = document.getElementById('orderDeliveryAddress').value.trim();
-  const paymentMethod = document.querySelector('input[name="orderPaymentMethod"]:checked')?.value || 'Visa';
+  const paymentMethod = document.querySelector('input[name="orderPaymentMethod"]:checked')?.value || 'Cash on Delivery';
   const saveAsDefault = document.getElementById('savePaymentAsDefault').checked;
   const latitude = document.getElementById('orderLatitude')?.value || '';
   const longitude = document.getElementById('orderLongitude')?.value || '';
