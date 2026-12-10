@@ -1,4 +1,4 @@
-runtime: nodejs20
+runtime: nodejs24
 service: default
 instance_class: F2
 

@@ -20,7 +20,7 @@ let countdownInterval;
 let isDark = localStorage.getItem('alfalak_dark') === 'true';
 let currentLanguage = localStorage.getItem('alfalak_lang') || 'en';
 let flashSaleMode = false;
-let selectedPaymentMethod = 'Visa';
+let selectedPaymentMethod = 'Cash on Delivery';
 let selectedProductOptions = {};
 
 function getProductOptions(product) {
@@ -1917,7 +1917,11 @@ async function checkout() {
     return;
   }
 
-  selectedPaymentMethod = orderDetails.paymentMethod || selectedPaymentMethod;
+  selectedPaymentMethod = orderDetails.paymentMethod || 'Cash on Delivery';
+  if (selectedPaymentMethod !== 'Cash on Delivery') {
+    showToast('Online card payments are not available yet. Please choose Cash on Delivery.', 'warning');
+    return;
+  }
   const customerName = orderDetails.name;
   const customerPhone = orderDetails.phone;
   const customerAddress = orderDetails.address;
@@ -1926,7 +1930,7 @@ async function checkout() {
   const orderSummary = {
     id: `ALF-${Date.now()}`,
     createdAt: new Date().toISOString(),
-    status: selectedPaymentMethod === 'Cash on Delivery' ? 'Pending' : 'Completed',
+    status: 'Pending',
     paymentMethod: selectedPaymentMethod,
     customerName,
     customerPhone,
@@ -1948,33 +1952,34 @@ async function checkout() {
     total: orderTotal
   };
 
-  saveOrderToHistory(orderSummary);
-
-  // Award Credit Points: 5 points for every 1000 SAR spent
-  if (orderTotal >= 1000) {
-    const pointsEarned = Math.floor(orderTotal / 1000) * 5;
-    if (pointsEarned > 0) {
-      const activeMember = getActiveMembership();
-      if (activeMember) {
-        activeMember.creditPoints = (activeMember.creditPoints || 0) + pointsEarned;
-        saveOrUpdateMembership(activeMember);
-        setTimeout(() => {
-          showToast(`🌟 Bonus! Earned +${pointsEarned} Credit Points on your 1,000+ SAR order!`, 'success');
-        }, 1500);
-      }
-    }
+  let savedOrder;
+  try {
+    const response = await fetch('/api/orders', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      credentials: 'same-origin',
+      body: JSON.stringify(orderSummary)
+    });
+    const result = await response.json();
+    if (!response.ok || !result.success) throw new Error(result.message || 'Unable to place your order.');
+    savedOrder = { ...orderSummary, ...(result.order || {}), total: result.order?.subtotal ?? orderTotal };
+  } catch (error) {
+    console.error('Order could not be saved:', error);
+    showToast(error.message || 'Order could not be placed. Please try again.', 'error');
+    return;
   }
 
-  try {
-    if (typeof fetch === 'function') {
-      await fetch('/api/orders', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(orderSummary)
-      });
+  saveOrderToHistory(savedOrder);
+
+  // Award loyalty points only after the server confirms the order.
+  if (orderTotal >= 1000) {
+    const pointsEarned = Math.floor(orderTotal / 1000) * 5;
+    const activeMember = getActiveMembership();
+    if (pointsEarned > 0 && activeMember) {
+      activeMember.creditPoints = (activeMember.creditPoints || 0) + pointsEarned;
+      saveOrUpdateMembership(activeMember);
+      setTimeout(() => showToast(`🌟 Bonus! Earned +${pointsEarned} Credit Points on your 1,000+ SAR order!`, 'success'), 1500);
     }
-  } catch (error) {
-    console.error('Unable to sync order to server:', error);
   }
 
   cart = [];
@@ -2332,7 +2337,12 @@ function applyUserState(user) {
   }
 }
 
-function logoutUser() {
+async function logoutUser() {
+  try {
+    await fetch('/api/logout', { method: 'POST', credentials: 'same-origin' });
+  } catch (error) {
+    console.warn('Server sign-out could not be confirmed:', error);
+  }
   localStorage.removeItem('alfalak_user');
   const accountBtn = document.querySelector('.nav-btn.user-btn');
   if (accountBtn) {

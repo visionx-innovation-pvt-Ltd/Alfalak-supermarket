@@ -59,22 +59,22 @@
           <span id="cartTotal" class="cart-total-amount">SAR 0.00</span>
         </div>
         <div class="payment-methods">
-          <p>Payment Method</p>
+          <p>Payment Method</p><small>Online card payments are temporarily unavailable. Cash on Delivery is currently supported.</small>
           <div class="payment-options">
             <label class="payment-option">
-              <input type="radio" name="paymentMethod" value="Visa" checked onchange="setPaymentMethod(event)" />
+              <input type="radio" name="paymentMethod" value="Visa" disabled aria-label="Visa payment coming soon" />
               <i class="fab fa-cc-visa"></i> Visa
             </label>
             <label class="payment-option">
-              <input type="radio" name="paymentMethod" value="Mada" onchange="setPaymentMethod(event)" />
+              <input type="radio" name="paymentMethod" value="Mada" disabled aria-label="Mada payment coming soon" />
               <i class="fas fa-credit-card"></i> Mada
             </label>
             <label class="payment-option">
-              <input type="radio" name="paymentMethod" value="CSE" onchange="setPaymentMethod(event)" />
+              <input type="radio" name="paymentMethod" value="CSE" disabled aria-label="CSE payment coming soon" />
               <i class="fas fa-university"></i> CSE
             </label>
             <label class="payment-option">
-              <input type="radio" name="paymentMethod" value="Cash on Delivery" onchange="setPaymentMethod(event)" />
+              <input type="radio" name="paymentMethod" value="Cash on Delivery" checked onchange="setPaymentMethod(event)" />
               <i class="fas fa-hand-holding-dollar"></i> Cash on Delivery
             </label>
           </div>
@@ -127,19 +127,19 @@
               <label>Preferred Payment Method</label>
               <div class="payment-options order-payment-options">
                 <label class="payment-option">
-                  <input type="radio" name="orderPaymentMethod" value="Visa" checked onchange="setPaymentMethod(event)" />
+                  <input type="radio" name="orderPaymentMethod" value="Visa" disabled aria-label="Visa payment coming soon" />
                   <i class="fab fa-cc-visa"></i> Visa
                 </label>
                 <label class="payment-option">
-                  <input type="radio" name="orderPaymentMethod" value="Mada" onchange="setPaymentMethod(event)" />
+                  <input type="radio" name="orderPaymentMethod" value="Mada" disabled aria-label="Mada payment coming soon" />
                   <i class="fas fa-credit-card"></i> Mada
                 </label>
                 <label class="payment-option">
-                  <input type="radio" name="orderPaymentMethod" value="CSE" onchange="setPaymentMethod(event)" />
+                  <input type="radio" name="orderPaymentMethod" value="CSE" disabled aria-label="CSE payment coming soon" />
                   <i class="fas fa-university"></i> CSE
                 </label>
                 <label class="payment-option">
-                  <input type="radio" name="orderPaymentMethod" value="Cash on Delivery" onchange="setPaymentMethod(event)" />
+                  <input type="radio" name="orderPaymentMethod" value="Cash on Delivery" checked onchange="setPaymentMethod(event)" />
                   <i class="fas fa-hand-holding-dollar"></i> Cash on Delivery
                 </label>
               </div>
@@ -270,11 +270,10 @@
             </div>
             <div class="auth-input-group">
               <label for="authRole">Account Type</label>
-              <select id="authRole">
-                <option value="customer">Customer</option>
-                <option value="seller">Seller</option>
-                <option value="admin">Admin</option>
+              <select id="authRole" disabled aria-label="Account type">
+                <option value="customer" selected>Customer</option>
               </select>
+              <small>Seller accounts are activated only after Alfalak approval. Administrator accounts are created privately.</small>
             </div>
             <div class="auth-input-group">
               <label for="authPasswordRegister">Password</label>

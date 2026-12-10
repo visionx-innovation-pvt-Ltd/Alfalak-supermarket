@@ -1,150 +1,71 @@
-# 🛍️ ALFALAK ESY BUY - SERVER UPLOAD GUIDE
+# Alfalak Supermarket
 
-## الفلك إيزي باي - دليل رفع الموقع
+Responsive Alfalak storefront and Node.js/Express API for the Saudi market. The repository currently contains the storefront, product catalogue, account pages, admin/seller dashboard UI, and an evolving marketplace backend.
 
----
+## Runtime
 
-## 📁 FILES TO UPLOAD (5 files)
+- Node.js 24+
+- MySQL 8+ for persistent production data
+- Express API serves the static storefront and API from the same origin
+- Currency and checkout display are configured around SAR
+- Arabic/English UI elements are present in the storefront
 
-| File          | Size   | Purpose                            |
-| ------------- | ------ | ---------------------------------- |
-| `index.html`  | ~38 KB | Main page - Home                   |
-| `style.css`   | ~25 KB | CSS Part 1 - Layout & Header       |
-| `style2.css`  | ~29 KB | CSS Part 2 - Products & Components |
-| `products.js` | ~25 KB | All 45+ Product Database           |
-| `script.js`   | ~30 KB | All App Functionality              |
+## Local development
 
-**Total Size: ~148 KB** (Very fast loading ⚡)
-
----
-
-## 🚀 HOW TO UPLOAD TO SERVER
-
-### Option 1: cPanel File Manager (Hosting)
-
-1. Login to your cPanel → **File Manager**
-2. Go to `public_html` folder
-3. Click **Upload** → Select all 5 files
-4. Done! Visit `yourdomain.com`
-
-### Option 2: FTP Upload (FileZilla)
-
-1. Open FileZilla
-2. Connect: Host, Username, Password, Port 21
-3. Navigate to `public_html`
-4. Drag & drop all 5 files
-5. Done!
-
-### Option 3: Free Hosting (Netlify)
-
-1. Go to **netlify.com** → Drop & Deploy
-2. Drag the **ALFALAK SUPER MARKET** folder
-3. Get FREE URL instantly! e.g., `alfalak-esybuy.netlify.app`
-
-### Option 4: GitHub Pages (Free)
-
-1. Create GitHub account
-2. New repository: `alfalak-esy-buy`
-3. Upload all 5 files
-4. Settings → Pages → Deploy from main branch
-5. Live at: `yourusername.github.io/alfalak-esy-buy`
-
----
-
-## ✨ FEATURES INCLUDED
-
-### 🛒 Shopping Features
-
-- [x] Product catalog with 45+ products
-- [x] 10 categories (Electronics, Groceries, Fashion, Beauty, Home, Sports, Toys, Books, Automotive)
-- [x] Flash Sale section with countdown timer
-- [x] Add to Cart with quantity management
-- [x] Wishlist (save favorite products)
-- [x] Product detail modal popup
-- [x] Search with live results
-- [x] Sort & Filter (price, rating, stock, discount)
-- [x] Grid/List view toggle
-- [x] Load More products
-
-### 🎨 UI/UX Features
-
-- [x] Premium animated hero slider (3 slides)
-- [x] Dark Mode toggle 🌙
-- [x] Arabic/English language toggle 🌍
-- [x] Floating cart button
-- [x] Smooth animations everywhere
-- [x] Mobile responsive (works on phone/tablet/desktop)
-- [x] Toast notifications
-- [x] Category quick-select icons
-- [x] Promo banner grid
-- [x] Brand marquee scroll
-- [x] Customer testimonials
-- [x] App download banner
-- [x] Newsletter signup
-- [x] Back to top button
-- [x] Product share buttons
-
-### 💳 Payment Ready (Display)
-
-- Visa / Mastercard
-- Apple Pay
-- STC Pay (Saudi)
-- Mada
-
-### 🌍 Saudi Market Optimized
-
-- Arabic RTL support
-- SAR currency
-- Saudi delivery messaging
-- Saudi brand awareness
-
----
-
-## 📱 BETTER THAN NOON/TEMU BECAUSE:
-
-1. ⚡ Faster loading (no heavy frameworks)
-2. 🎨 More attractive UI with premium animations
-3. 🌙 Dark mode (Noon doesn't have it!)
-4. 🗣️ Arabic/English toggle
-5. 📱 Better mobile experience
-6. 🔍 Smarter search with live results
-7. 💫 Glassmorphism & modern design trends
-
----
-
-**Made with ❤️ for Alfalak Esy Buy | الفلك إيزي باي**
-
----
-
-## 🧩 Backend Setup (Local Node Server)
-
-1. Open terminal in `ALFALAK SUPER MARKET`.
+1. Install Node.js 24 or later.
 2. Run `npm install`.
-3. Create a database in MySQL named `alfalak_db` or update `.env` to your chosen database name.
-4. Copy `.env.example` to `.env` and fill your MySQL credentials.
-5. (Optional) Run `mysql -u root < mysql-init.sql` to create the database manually.
-6. Run `npm start`.
-7. Visit `http://localhost:3000`.
+3. Copy `.env.example` to `.env` and configure a local database, or leave `NODE_ENV` unset to use the development JSON store.
+4. Run `npm start`.
+5. Open `http://localhost:3000`.
 
-The server provides:
-- `POST /api/register` for new user registration
-- `POST /api/login` for login by email or phone
-- `GET /api/users` to inspect registered users (safe view)
-- `GET /api/admin/dashboard` for retailer/admin metrics
-- `POST /api/payments/create` for sandbox payment setup
-- `POST /api/payments/webhook` for signed webhook verification
-- `GET /seller-dashboard` and `/admin` for seller/admin portals
+The JSON store is for local development only. Production startup now requires MySQL and explicit administrator credentials. Customer COD orders are checked against the server-side Alfalak catalogue and are saved as pending until the store confirms fulfilment.
 
-### Marketplace Features
-- Seller onboarding and product publishing flow
-- 10% platform commission logic (seller payout = total - 10%)
-- Admin revenue and payout dashboard
-- Test-mode Moyasar/Mada payment scaffolding
-- MySQL-backed table creation for sellers, products, orders, commissions, payouts, and payment events
+## Production environment
 
-### Membership Card Features
-- Unique membership ID and barcode generated automatically
-- Member data saved in MySQL database
-- Download membership card as PNG from the membership modal
+Set these values in the hosting provider's secret/environment settings. Do not commit a real `.env` file.
 
-> Note: The server uses a MySQL database and will create the `memberships` table automatically when it starts.
+| Variable | Purpose |
+| --- | --- |
+| `NODE_ENV=production` | Enables production security behavior |
+| `PORT` | Port supplied by the hosting platform |
+| `DB_HOST`, `DB_PORT`, `DB_USER`, `DB_PASSWORD`, `DB_NAME` | Persistent MySQL connection |
+| `SESSION_SECRET` | Random secret, at least 32 characters, used to sign HttpOnly sessions |
+| `ALFALAK_ADMIN_EMAIL` | First administrator email |
+| `ALFALAK_ADMIN_PASSWORD` | First administrator password, at least 12 characters |
+| `MOYASAR_MODE=test` | Keep payments in test mode until live integration is verified |
+| `MOYASAR_WEBHOOK_SECRET` | Webhook signing secret supplied by Moyasar |
+| `ALLOWED_ORIGINS` | Optional comma-separated external origins; omit for same-origin hosting |
+| `TRUST_PROXY=true` | Only when the host is behind a trusted reverse proxy |
+
+Create the database and grant the application user access before starting the service. The server creates its core tables at startup. Back up the database and test restoration before launch.
+
+## Security work in this branch
+
+- Public registration is restricted to customer accounts; administrator credentials are provisioned from environment secrets.
+- Login uses signed, HttpOnly, SameSite cookies instead of a client-readable pseudo-token.
+- Administrative endpoints and management actions have server-side role checks.
+- API rate limits and standard security headers are enabled.
+- Predictable demo credentials are no longer created at startup.
+- The committed `marketplace.json` demo data file was removed because it contained password hashes and personal contact data.
+- Unverified live card payments are refused; the payment endpoint remains a test-mode scaffold.
+
+## Important launch checklist
+
+This branch is a security and deployment-hardening pass, **not yet a verified production release**. Before accepting customer orders, complete and test the following:
+
+1. Finish persistent MySQL support for every marketplace workflow. Some existing seller/application/dashboard paths still use the local JSON store and need to be migrated.
+2. Complete seller invitation, approval, account activation, and seller-owned product permissions end-to-end.
+3. Reconcile seller/product identifiers and validate inventory, pricing, order totals, stock reservation, refunds, commissions, and payouts server-side.
+4. Integrate Moyasar checkout and signed webhook event processing end-to-end. Do not enable live mode until real provider credentials and successful test transactions are verified.
+5. Add customer order ownership checks and end-to-end tests for customer, seller, and administrator roles.
+6. Verify Arabic RTL layout, delivery zones/fees, VAT invoices and business compliance requirements for the actual operator.
+7. Configure the hosting platform, domain, HTTPS, backups, monitoring, and production secrets.
+8. Remove old demo credentials from Git history, not just the latest tree. Rotate any credentials that may have been used outside this repository.
+
+## Payment status
+
+Visa/Mada labels in the interface are not proof of a connected payment gateway. The current payment route is scaffolding only. Keep `MOYASAR_MODE=test` until the complete checkout and webhook integration is implemented and verified.
+
+## Repository workflow
+
+Production changes are being prepared on the `alfalak-production-ready` branch for review. The existing `main` branch is not overwritten by this work.

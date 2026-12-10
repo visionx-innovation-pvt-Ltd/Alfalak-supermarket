@@ -6,6 +6,9 @@ const cors = require('cors');
 const crypto = require('crypto');
 const bcrypt = require('bcryptjs');
 const mysql = require('mysql2/promise');
+const catalogueProducts = require('./products');
+const helmet = require('helmet');
+const rateLimit = require('express-rate-limit');
 
 const app = express();
 const appRoot = __dirname;
@@ -37,6 +40,42 @@ const dbConfig = {
 };
 
 let mysqlPool = null;
+const SESSION_TTL_MS = 8 * 60 * 60 * 1000;
+const SESSION_SECRET = process.env.SESSION_SECRET || (process.env.NODE_ENV === 'production' ? '' : crypto.randomBytes(32).toString('hex'));
+function readCookie(req, name) {
+  const entry = String(req.headers.cookie || '').split(';').map((part) => part.trim()).find((part) => part.startsWith(`${name}=`));
+  return entry ? decodeURIComponent(entry.slice(name.length + 1)) : '';
+}
+function signSession(payload) {
+  const body = Buffer.from(JSON.stringify(payload)).toString('base64url');
+  const signature = crypto.createHmac('sha256', SESSION_SECRET).update(body).digest('base64url');
+  return `${body}.${signature}`;
+}
+function verifySession(token) {
+  try {
+    if (!SESSION_SECRET || !token) return null;
+    const [body, signature] = token.split('.');
+    if (!body || !signature) return null;
+    const expected = crypto.createHmac('sha256', SESSION_SECRET).update(body).digest();
+    const supplied = Buffer.from(signature, 'base64url');
+    if (expected.length !== supplied.length || !crypto.timingSafeEqual(expected, supplied)) return null;
+    const session = JSON.parse(Buffer.from(body, 'base64url').toString('utf8'));
+    return session.exp > Date.now() ? session : null;
+  } catch (_) { return null; }
+}
+function requireAuth(req, res, next) {
+  const session = verifySession(readCookie(req, 'alfalak_session'));
+  if (!session) return res.status(401).json({ success: false, message: 'Please sign in to continue.' });
+  req.auth = session;
+  next();
+}
+function requireRole(...roles) {
+  return (req, res, next) => requireAuth(req, res, () => {
+    if (!roles.includes(req.auth.role)) return res.status(403).json({ success: false, message: 'You do not have permission to perform this action.' });
+    next();
+  });
+}
+
 
 function ensureDataDir() {
   fs.mkdirSync(dataDir, { recursive: true });
@@ -64,63 +103,26 @@ function writeStore(store) {
 }
 
 async function ensureSeedAccounts() {
-  const store = readStore();
-  const users = Array.isArray(store.users) ? store.users : [];
-  const existing = new Set(users.map((user) => String(user.email || '').toLowerCase()));
-
-  const seededUsers = [];
-  const seedList = [
-    {
-      email: 'admin@alfalak.com',
-      name: 'Admin User',
-      phone: '+966500000001',
-      password: 'admin123',
-      role: 'admin',
-      status: 'active',
-      sellerId: 'admin'
-    },
-    {
-      email: 'seller@alfalak.com',
-      name: 'Seller Manager',
-      phone: '+966500000002',
-      password: 'seller123',
-      role: 'seller',
-      status: 'active',
-      sellerId: 'seller-demo'
-    }
-  ];
-
-  for (const seed of seedList) {
-    if (!existing.has(String(seed.email).toLowerCase())) {
-      const passwordHash = await bcrypt.hash(seed.password, 10);
-      seededUsers.push({
-        id: seed.role === 'admin' ? 'admin-alfalak' : 'seller-demo',
-        name: seed.name,
-        email: seed.email,
-        phone: seed.phone,
-        passwordHash,
-        role: seed.role,
-        sellerId: seed.sellerId,
-        status: seed.status,
-        createdAt: new Date().toISOString()
-      });
-      existing.add(String(seed.email).toLowerCase());
-    }
+  // Never ship predictable demo credentials. Provision the first administrator through deployment secrets.
+  const email = String(process.env.ALFALAK_ADMIN_EMAIL || '').trim().toLowerCase();
+  const password = String(process.env.ALFALAK_ADMIN_PASSWORD || '');
+  if (!email || password.length < 12) {
+    if (process.env.NODE_ENV === 'production') throw new Error('Set ALFALAK_ADMIN_EMAIL and an ALFALAK_ADMIN_PASSWORD of at least 12 characters.');
+    return;
   }
-
-  if (seededUsers.length) {
-    store.users = [...seededUsers, ...users];
+  const [rows] = mysqlPool
+    ? await mysqlPool.query('SELECT id FROM users WHERE email = ? LIMIT 1', [email])
+    : [readStore().users.filter((user) => String(user.email || '').toLowerCase() === email)];
+  if (rows.length) return;
+  const passwordHash = await bcrypt.hash(password, 12);
+  const user = { name: 'Alfalak Administrator', email, phone: '', passwordHash, role: 'admin', status: 'active', createdAt: new Date().toISOString() };
+  if (mysqlPool) {
+    await mysqlPool.execute('INSERT INTO users (name, email, phone, passwordHash, role, status, createdAt) VALUES (?, ?, ?, ?, ?, ?, NOW())', [user.name, user.email, user.phone, user.passwordHash, user.role, user.status]);
+  } else {
+    const store = readStore();
+    store.users = [{ ...user, id: 'admin-' + crypto.randomUUID() }, ...(store.users || [])];
+    writeStore(store);
   }
-
-  const sellerUser = (store.users || []).find((user) => String(user.email || '').toLowerCase() === 'seller@alfalak.com');
-  if (sellerUser && !((store.sellers || []).some((seller) => String(seller.email || '').toLowerCase() === 'seller@alfalak.com' || String(seller.id || '').toLowerCase() === String(sellerUser.sellerId || sellerUser.id || 'seller-demo').toLowerCase()))) {
-    const seededSeller = getSeedSellerRecordFromUser(sellerUser);
-    if (seededSeller) {
-      store.sellers = [seededSeller, ...(store.sellers || [])];
-    }
-  }
-
-  writeStore(store);
 }
 
 function toNumber(value, fallback = 0) {
@@ -235,14 +237,28 @@ async function initDatabase() {
        status VARCHAR(40) DEFAULT 'received',
        createdAt DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
      ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+     CREATE TABLE IF NOT EXISTS catalogue_inventory (
+       productId VARCHAR(64) PRIMARY KEY,
+       stock INT NOT NULL DEFAULT 0,
+       updatedAt DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
+     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
    `;
 
    await connection.query(schema);
+   for (const product of catalogueProducts) {
+     await connection.execute(
+       'INSERT IGNORE INTO catalogue_inventory (productId, stock) VALUES (?, ?)',
+       [String(product.id), Math.max(0, toNumber(product.stock, 0))]
+     );
+   }
    connection.release();
    console.log('MySQL marketplace tables ready.');
    return mysqlPool;
   } catch (error) {
-   console.warn('MySQL unavailable, falling back to local JSON storage:', error.message);
+   console.error('MySQL initialization failed:', error.message);
+   if (process.env.NODE_ENV === 'production') throw error;
+   console.warn('Using local JSON storage for development only.');
    return null;
   }
 }
@@ -309,8 +325,42 @@ function getUserSearchValue(payload) {
   return String(payload?.identifier || payload?.email || payload?.phone || payload?.username || '').trim().toLowerCase();
 }
 
-app.use(cors());
-app.use(express.json({ limit: '2mb' }));
+const allowedOrigins = String(process.env.ALLOWED_ORIGINS || '').split(',').map((value) => value.trim()).filter(Boolean);
+if (allowedOrigins.length) app.use(cors({ origin: (origin, callback) => callback(null, !origin || allowedOrigins.includes(origin)), credentials: true }));
+app.set('trust proxy', process.env.TRUST_PROXY === 'true' ? 1 : false);
+app.use(helmet({ contentSecurityPolicy: false, crossOriginEmbedderPolicy: false, crossOriginResourcePolicy: false }));
+app.use(express.json({ limit: '2mb', verify: (req, res, buffer) => {
+  if (req.originalUrl.startsWith('/api/payments/webhook')) req.rawBody = Buffer.from(buffer);
+} }));
+const apiLimiter = rateLimit({ windowMs: 15 * 60 * 1000, limit: 300, standardHeaders: 'draft-7', legacyHeaders: false });
+const authLimiter = rateLimit({ windowMs: 15 * 60 * 1000, limit: 10, standardHeaders: 'draft-7', legacyHeaders: false });
+app.use('/api/', apiLimiter);
+app.use('/api/login', authLimiter);
+app.use('/api/register', authLimiter);
+app.use('/api/users', requireRole('admin'));
+app.use('/api/admin', requireRole('admin'));
+app.use('/api/dashboard/summary', requireRole('admin'));
+app.use('/api/seller/applications', requireRole('admin'));
+app.use('/api/sellers', requireRole('admin'));
+app.use('/api/order-tracking', requireRole('admin'));
+app.use('/api/products', (req, res, next) => req.method === 'GET' ? next() : requireRole('admin')(req, res, next));
+app.use('/api/orders', (req, res, next) => {
+  if (req.method === 'GET' && req.path.startsWith('/history/')) return requireAuth(req, res, () => {
+    const requested = decodeURIComponent(req.path.slice('/history/'.length)).toLowerCase();
+    if (requested !== String(req.auth.userId).toLowerCase() && requested !== String(req.auth.phone || '').toLowerCase()) return res.status(403).json({ success: false, message: 'You can only view your own orders.' });
+    next();
+  });
+  if (req.method === 'POST') return next();
+  return requireRole('admin')(req, res, next);
+});
+app.use('/api/seller/:sellerId/profile', (req, res, next) => requireAuth(req, res, () => {
+  if (req.auth.role === 'admin' || String(req.auth.sellerId || '') === String(req.params.sellerId) || String(req.auth.email || '').toLowerCase() === String(req.params.sellerId).toLowerCase()) return next();
+  return res.status(403).json({ success: false, message: 'You can only manage your own seller profile.' });
+}));
+app.use('/api/seller/:sellerId/dashboard', (req, res, next) => requireAuth(req, res, () => {
+  if (req.auth.role === 'admin' || (req.auth.role === 'seller' && String(req.auth.sellerId || '') === String(req.params.sellerId))) return next();
+  return res.status(403).json({ success: false, message: 'You can only view your own seller dashboard.' });
+}));
 app.use('/api/payments/webhook', express.raw({ type: 'application/json' }));
 app.use(express.static(path.join(__dirname)));
 
@@ -330,12 +380,8 @@ app.post('/api/register', async (req, res) => {
    let email = String(payload.email || '').trim().toLowerCase();
    const phone = String(payload.phone || '').trim();
    const password = String(payload.password || '');
-   const role = String(payload.role || 'customer').toLowerCase();
-   const validRoles = ['customer', 'seller', 'admin'];
-
-   if (!validRoles.includes(role)) {
-     return res.status(400).json({ success: false, message: 'Invalid account role selected.' });
-   }
+   // Public registration is customer-only. Seller accounts require approval; admin accounts are provisioned privately.
+   const role = 'customer';
 
    if (!name || (!email && !phone) || !password) {
      return res.status(400).json({ success: false, message: 'Name, email or phone, and password are required.' });
@@ -357,7 +403,7 @@ app.post('/api/register', async (req, res) => {
      const passwordHash = await bcrypt.hash(password, 10);
      const [result] = await mysqlPool.execute(
        'INSERT INTO users (name, email, phone, passwordHash, role, status, createdAt) VALUES (?, ?, ?, ?, ?, ?, NOW())',
-       [name, email, phone, passwordHash, payload.role || 'customer', 'active']
+       [name, email, phone, passwordHash, role, 'active']
      );
 
      const user = {
@@ -429,22 +475,21 @@ app.post('/api/login', async (req, res) => {
      return res.status(401).json({ success: false, message: 'Invalid credentials.' });
    }
 
+   if (String(user.status || 'active').toLowerCase() !== 'active') return res.status(403).json({ success: false, message: 'This account is not active.' });
    const safeUser = sanitizeUser(user);
-   if (String(safeUser.email || '').toLowerCase() === 'seller@alfalak.com') {
-     safeUser.sellerId = 'seller-demo';
-   }
-   if (String(safeUser.email || '').toLowerCase() === 'admin@alfalak.com') {
-     safeUser.role = 'admin';
-   }
-   return res.json({
-     success: true,
-     user: safeUser,
-     token: `alfalak_${safeUser.id}_${Date.now()}`,
-     message: 'Login successful.'
-   });
+   const token = signSession({ userId: safeUser.id, role: safeUser.role || 'customer', sellerId: safeUser.sellerId || '', email: safeUser.email || '', phone: safeUser.phone || '', exp: Date.now() + SESSION_TTL_MS });
+   const secure = process.env.NODE_ENV === 'production' ? '; Secure' : '';
+   res.setHeader('Set-Cookie', `alfalak_session=${encodeURIComponent(token)}; HttpOnly; SameSite=Lax; Path=/; Max-Age=${Math.floor(SESSION_TTL_MS / 1000)}${secure}`);
+   return res.json({ success: true, user: safeUser, message: 'Login successful.' });
  } catch (error) {
    return res.status(500).json({ success: false, message: 'Unable to complete login.', error: error.message });
  }
+});
+
+app.post('/api/logout', (req, res) => {
+  const secure = process.env.NODE_ENV === 'production' ? '; Secure' : '';
+  res.setHeader('Set-Cookie', `alfalak_session=; HttpOnly; SameSite=Lax; Path=/; Max-Age=0${secure}`);
+  return res.json({ success: true, message: 'Signed out.' });
 });
 
 app.get('/api/users', async (req, res) => {
@@ -650,43 +695,65 @@ app.get('/api/orders/:id/tracking', async (req, res) => {
 app.post('/api/orders', async (req, res) => {
   try {
    const payload = req.body || {};
-   const items = Array.isArray(payload.items) ? payload.items : [];
-   const subtotal = items.reduce((sum, item) => sum + toNumber(item.price) * toNumber(item.qty || 1), 0);
-   const commissionAmount = computeCommission(subtotal);
-   const sellerPayout = Number((subtotal - commissionAmount).toFixed(2));
+   const requestedItems = Array.isArray(payload.items) ? payload.items : [];
+   if (!requestedItems.length || requestedItems.length > 50) return res.status(400).json({ success: false, message: 'Your cart is empty or contains too many items.' });
+   if (String(payload.paymentMethod || '').toLowerCase() !== 'cash on delivery') return res.status(400).json({ success: false, message: 'Only Cash on Delivery is currently available.' });
+   const items = [];
+   for (const requested of requestedItems) {
+     const product = catalogueProducts.find((entry) => String(entry.id) === String(requested.id));
+     const qty = Number(requested.qty || 1);
+     if (!product) return res.status(400).json({ success: false, message: 'A product in your cart is unavailable. Refresh the catalogue and try again.' });
+     if (!Number.isInteger(qty) || qty < 1 || qty > 50) return res.status(400).json({ success: false, message: 'Invalid product quantity.' });
+     if (!mysqlPool && Number.isFinite(Number(product.stock)) && Number(product.stock) < qty) return res.status(409).json({ success: false, message: `Not enough stock for ${product.name}.` });
+     items.push({ id: product.id, name: product.name, price: toNumber(product.price), qty, category: product.category, sellerId: 'alfalak', selectedOptions: requested.selectedOptions || {} });
+   }
+   const subtotal = Number(items.reduce((sum, item) => sum + item.price * item.qty, 0).toFixed(2));
+   // Alfalak-owned catalogue orders do not incur third-party seller commissions.
+   const commissionAmount = 0;
+   const sellerPayout = subtotal;
 
    const order = serializeOrderPayload({
      ...payload,
+     paymentMethod: 'Cash on Delivery',
+     status: 'pending',
      items,
      subtotal,
      commissionAmount,
      sellerPayout,
-     orderCode: payload.orderCode || `ALF-${Date.now().toString().slice(-6)}`,
-     status: normalizeOrderStatus(payload.status || (payload.paymentMethod === 'Cash on Delivery' ? 'pending' : 'confirmed')),
+     orderCode: `ALF-${Date.now().toString().slice(-6)}`,
+     status: 'pending',
      trackingHistory: [{
-       status: normalizeOrderStatus(payload.status || (payload.paymentMethod === 'Cash on Delivery' ? 'pending' : 'confirmed')),
-       label: (payload.status || (payload.paymentMethod === 'Cash on Delivery' ? 'pending' : 'confirmed')).replace(/_/g, ' '),
+       status: 'pending',
+       label: 'pending',
        timestamp: new Date().toISOString()
      }],
      createdAt: new Date().toISOString()
    });
 
    if (mysqlPool) {
-     await mysqlPool.execute(
-       'INSERT INTO orders (orderCode, customerName, customerPhone, customerAddress, paymentMethod, items, subtotal, commissionAmount, sellerPayout, status, createdAt) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NOW())',
-       [order.orderCode, order.customerName, order.customerPhone, order.customerAddress, order.paymentMethod, JSON.stringify(order.items), order.subtotal, order.commissionAmount, order.sellerPayout, order.status]
-     );
-
-     const [sellerRows] = await mysqlPool.query('SELECT id, commissionRate FROM sellers LIMIT 1');
-     if (sellerRows && sellerRows.length) {
-       const seller = sellerRows[0];
-       await mysqlPool.execute(
-         'INSERT INTO commissions (sellerId, orderId, amount, rate, status, createdAt) VALUES (?, ?, ?, ?, ?, NOW())',
-         [seller.id, 0, order.commissionAmount, seller.commissionRate || 10, 'pending']
+     const connection = await mysqlPool.getConnection();
+     try {
+       await connection.beginTransaction();
+       for (const item of items) {
+         const [stockRows] = await connection.execute('SELECT stock FROM catalogue_inventory WHERE productId = ? FOR UPDATE', [String(item.id)]);
+         if (!stockRows.length || Number(stockRows[0].stock) < item.qty) {
+           await connection.rollback();
+           return res.status(409).json({ success: false, message: `Not enough stock for ${item.name}.` });
+         }
+         await connection.execute('UPDATE catalogue_inventory SET stock = stock - ? WHERE productId = ?', [item.qty, String(item.id)]);
+       }
+       await connection.execute(
+         'INSERT INTO orders (orderCode, customerName, customerPhone, customerAddress, paymentMethod, items, subtotal, commissionAmount, sellerPayout, status, createdAt) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NOW())',
+         [order.orderCode, order.customerName, order.customerPhone, order.customerAddress, order.paymentMethod, JSON.stringify(order.items), order.subtotal, order.commissionAmount, order.sellerPayout, order.status]
        );
+       await connection.commit();
+       return res.json({ success: true, order });
+     } catch (databaseError) {
+       await connection.rollback();
+       throw databaseError;
+     } finally {
+       connection.release();
      }
-
-     return res.json({ success: true, order });
    }
 
    const store = readStore();
@@ -1017,10 +1084,11 @@ app.get('/api/seller/:sellerId/dashboard', async (req, res) => {
 });
 
 app.post('/api/payments/create', (req, res) => {
+  const mode = (process.env.MOYASAR_MODE || 'test').toLowerCase();
+  if (mode === 'live') return res.status(503).json({ success: false, message: 'Live card payments are disabled until a verified Moyasar checkout integration is configured.' });
   const payload = req.body || {};
   const amount = toNumber(payload.amount || 0, 0);
-  const currency = payload.currency || 'SAR';
-  const mode = (process.env.MOYASAR_MODE || 'test').toLowerCase();
+  const currency = 'SAR';
   const paymentReference = `pay_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
 
   const response = {
@@ -1042,11 +1110,14 @@ app.post('/api/payments/create', (req, res) => {
 
 app.post('/api/payments/webhook', (req, res) => {
   try {
-   const rawBody = typeof req.body === 'string' ? req.body : JSON.stringify(req.body || {});
+   const rawBody = req.rawBody ? req.rawBody.toString('utf8') : (typeof req.body === 'string' ? req.body : JSON.stringify(req.body || {}));
    const signature = req.get('x-moyasar-signature') || req.get('X-Moyasar-Signature') || req.get('x-signature') || '';
-   const webhookSecret = process.env.MOYASAR_WEBHOOK_SECRET || 'sandbox-webhook-secret';
+   const webhookSecret = process.env.MOYASAR_WEBHOOK_SECRET || '';
+   if (!signature || !webhookSecret) return res.status(401).json({ success: false, message: 'Webhook signature and secret are required.' });
    const expectedSignature = crypto.createHmac('sha256', webhookSecret).update(rawBody).digest('hex');
-   const isValidSignature = !signature || signature === expectedSignature || (process.env.MOYASAR_MODE || 'test').toLowerCase() === 'test';
+   const supplied = Buffer.from(signature);
+   const expected = Buffer.from(expectedSignature);
+   const isValidSignature = supplied.length === expected.length && crypto.timingSafeEqual(supplied, expected);
 
    const payload = req.body && typeof req.body === 'object' ? req.body : JSON.parse(rawBody || '{}');
    const store = readStore();
@@ -1089,6 +1160,8 @@ app.get('/order-tracking', (req, res) => {
 const port = process.env.PORT || 3000;
 (async () => {
   await initDatabase();
+  if (process.env.NODE_ENV === 'production' && !mysqlPool) throw new Error('A persistent MySQL database is required in production.');
+  if (process.env.NODE_ENV === 'production' && SESSION_SECRET.length < 32) throw new Error('Set SESSION_SECRET to a random value of at least 32 characters.');
   await ensureSeedAccounts();
   app.listen(port, () => {
    console.log(`Alfalak marketplace server running at http://localhost:${port}`);
