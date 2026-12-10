@@ -204,9 +204,12 @@ async function initDatabase() {
        orderCode VARCHAR(32) UNIQUE,
        customerName VARCHAR(255),
        customerPhone VARCHAR(50),
+       customerEmail VARCHAR(255),
+       userId INT NULL,
        customerAddress VARCHAR(500),
-       paymentMethod VARCHAR(80) DEFAULT 'Moyasar',
+       paymentMethod VARCHAR(80) DEFAULT 'Cash on Delivery',
        items JSON NOT NULL,
+       trackingHistory JSON NULL,
        subtotal DECIMAL(10,2) NOT NULL,
        commissionAmount DECIMAL(10,2) NOT NULL,
        sellerPayout DECIMAL(10,2) NOT NULL,
@@ -252,6 +255,16 @@ async function initDatabase() {
    `;
 
    await connection.query(schema);
+   const ensureColumn = async (table, column, definition) => {
+     const [existing] = await connection.execute(
+       'SELECT COLUMN_NAME FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ? AND COLUMN_NAME = ?',
+       [dbConfig.database, table, column]
+     );
+     if (!existing.length) await connection.query('ALTER TABLE `' + table + '` ADD COLUMN `' + column + '` ' + definition);
+   };
+   await ensureColumn('orders', 'customerEmail', 'VARCHAR(255) NULL');
+   await ensureColumn('orders', 'userId', 'INT NULL');
+   await ensureColumn('orders', 'trackingHistory', 'JSON NULL');
    for (const product of catalogueProducts) {
      await connection.execute(
        'INSERT IGNORE INTO catalogue_inventory (productId, stock) VALUES (?, ?)',
@@ -276,7 +289,10 @@ function serializeOrderPayload(order) {
    orderCode: order.orderCode || `ALF-${Math.random().toString(36).slice(2, 8).toUpperCase()}`,
    customerName: order.customerName || 'Guest Customer',
    customerPhone: order.customerPhone || '',
+   customerEmail: order.customerEmail || '',
+   userId: order.userId || null,
    customerAddress: order.customerAddress || '',
+   trackingHistory: Array.isArray(order.trackingHistory) ? order.trackingHistory : [],
   latitude: order.latitude || order.deliveryLatitude || '',
   longitude: order.longitude || order.deliveryLongitude || '',
    paymentMethod: order.paymentMethod || 'Moyasar',
@@ -353,10 +369,15 @@ app.use('/api/products', (req, res, next) => req.method === 'GET' ? next() : req
 app.use('/api/orders', (req, res, next) => {
   if (req.method === 'GET' && req.path.startsWith('/history/')) return requireAuth(req, res, () => {
     const requested = decodeURIComponent(req.path.slice('/history/'.length)).toLowerCase();
-    if (requested !== String(req.auth.userId).toLowerCase() && requested !== String(req.auth.phone || '').toLowerCase()) return res.status(403).json({ success: false, message: 'You can only view your own orders.' });
+    if (![req.auth.userId, req.auth.phone, req.auth.email].some((value) => value && requested === String(value).toLowerCase())) return res.status(403).json({ success: false, message: 'You can only view your own orders.' });
     next();
   });
-  if (req.method === 'POST') return next();
+  if (req.method === 'POST') {
+    const session = verifySession(readCookie(req, 'alfalak_session'));
+    if (session) req.auth = session;
+    return next();
+  }
+  if (req.method === 'GET' && /^\/[^/]+\/tracking$/.test(req.path)) return requireAuth(req, res, next);
   return requireRole('admin')(req, res, next);
 });
 app.use('/api/seller/:sellerId/profile', (req, res, next) => requireAuth(req, res, () => {
@@ -635,10 +656,23 @@ app.get('/api/orders', async (req, res) => {
 app.get('/api/orders/history/:userId', async (req, res) => {
  try {
    const { userId } = req.params;
+   if (mysqlPool) {
+     const filters = [];
+     const values = [];
+     if (req.auth.userId) { filters.push('userId = ?'); values.push(req.auth.userId); }
+     if (req.auth.phone) { filters.push('customerPhone = ?'); values.push(req.auth.phone); }
+     if (req.auth.email) { filters.push('customerEmail = ?'); values.push(req.auth.email); }
+     const [rows] = await mysqlPool.query(
+       'SELECT * FROM orders WHERE ' + filters.join(' OR ') + ' ORDER BY createdAt DESC',
+       values
+     );
+     return res.json(rows.map((order) => ({ ...order, items: typeof order.items === 'string' ? JSON.parse(order.items) : order.items, trackingHistory: typeof order.trackingHistory === 'string' ? JSON.parse(order.trackingHistory) : order.trackingHistory || [] })));
+   }
    const store = readStore();
    const orders = (store.orders || []).filter((order) =>
      String(order.userId || '').toLowerCase() === String(userId).toLowerCase() ||
-     String(order.customerPhone || '').toLowerCase() === String(userId).toLowerCase()
+     String(order.customerPhone || '').toLowerCase() === String(userId).toLowerCase() ||
+     String(order.customerEmail || '').toLowerCase() === String(userId).toLowerCase()
    );
    return res.json(orders);
  } catch (error) {
@@ -650,6 +684,15 @@ app.patch('/api/orders/:id/status', async (req, res) => {
   try {
    const { id } = req.params;
    const newStatus = normalizeOrderStatus(req.body?.status || 'pending');
+   if (mysqlPool) {
+     const [rows] = await mysqlPool.query('SELECT * FROM orders WHERE id = ? OR orderCode = ? LIMIT 1', [id, id]);
+     if (!rows.length) return res.status(404).json({ success: false, message: 'Order not found.' });
+     const order = rows[0];
+     const history = typeof order.trackingHistory === 'string' ? JSON.parse(order.trackingHistory) : (order.trackingHistory || []);
+     history.unshift({ status: newStatus, label: newStatus.replace(/_/g, ' '), timestamp: new Date().toISOString() });
+     await mysqlPool.execute('UPDATE orders SET status = ?, trackingHistory = ? WHERE id = ?', [newStatus, JSON.stringify(history), order.id]);
+     return res.json({ success: true, order: { ...order, status: newStatus, trackingHistory: history }, message: 'Order status updated successfully.' });
+   }
    const store = readStore();
    const index = (store.orders || []).findIndex((order) => String(order.id) === String(id) || String(order.orderCode || '') === String(id));
 
@@ -677,10 +720,21 @@ app.patch('/api/orders/:id/status', async (req, res) => {
 app.get('/api/orders/:id/tracking', async (req, res) => {
   try {
    const { id } = req.params;
-   const store = readStore();
-   const order = (store.orders || []).find((entry) => String(entry.id) === String(id) || String(entry.orderCode || '') === String(id));
-   if (!order) {
-     return res.status(404).json({ success: false, message: 'Order not found.' });
+   let order;
+   if (mysqlPool) {
+     const [rows] = await mysqlPool.query('SELECT * FROM orders WHERE id = ? OR orderCode = ? LIMIT 1', [id, id]);
+     order = rows[0] || null;
+     if (order) {
+       order.items = typeof order.items === 'string' ? JSON.parse(order.items) : order.items;
+       order.trackingHistory = typeof order.trackingHistory === 'string' ? JSON.parse(order.trackingHistory) : (order.trackingHistory || []);
+     }
+   } else {
+     const store = readStore();
+     order = (store.orders || []).find((entry) => String(entry.id) === String(id) || String(entry.orderCode || '') === String(id));
+   }
+   if (!order) return res.status(404).json({ success: false, message: 'Order not found.' });
+   if (req.auth?.role !== 'admin' && ![req.auth?.userId, req.auth?.phone, req.auth?.email].some((value) => value && [order.userId, order.customerPhone, order.customerEmail].some((owner) => String(owner || '').toLowerCase() === String(value).toLowerCase()))) {
+     return res.status(403).json({ success: false, message: 'You can only track your own orders.' });
    }
 
    const steps = [
@@ -728,6 +782,8 @@ app.post('/api/orders', async (req, res) => {
 
    const order = serializeOrderPayload({
      ...payload,
+     userId: req.auth?.userId || null,
+     customerEmail: req.auth?.email || '',
      paymentMethod: 'Cash on Delivery',
      status: 'pending',
      items,
@@ -756,10 +812,11 @@ app.post('/api/orders', async (req, res) => {
          }
          await connection.execute('UPDATE catalogue_inventory SET stock = stock - ? WHERE productId = ?', [item.qty, String(item.id)]);
        }
-       await connection.execute(
-         'INSERT INTO orders (orderCode, customerName, customerPhone, customerAddress, paymentMethod, items, subtotal, commissionAmount, sellerPayout, status, createdAt) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NOW())',
-         [order.orderCode, order.customerName, order.customerPhone, order.customerAddress, order.paymentMethod, JSON.stringify(order.items), order.subtotal, order.commissionAmount, order.sellerPayout, order.status]
+       const [insertResult] = await connection.execute(
+         'INSERT INTO orders (orderCode, userId, customerName, customerPhone, customerEmail, customerAddress, paymentMethod, items, trackingHistory, subtotal, commissionAmount, sellerPayout, status, createdAt) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NOW())',
+         [order.orderCode, order.userId, order.customerName, order.customerPhone, order.customerEmail, order.customerAddress, order.paymentMethod, JSON.stringify(order.items), JSON.stringify(order.trackingHistory), order.subtotal, order.commissionAmount, order.sellerPayout, order.status]
        );
+       order.id = insertResult.insertId;
        await connection.commit();
        return res.json({ success: true, order });
      } catch (databaseError) {
