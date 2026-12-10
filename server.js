@@ -766,84 +766,123 @@ app.get('/api/orders/:id/tracking', async (req, res) => {
 
 app.post('/api/orders', async (req, res) => {
   try {
-   const payload = req.body || {};
-   const requestedItems = Array.isArray(payload.items) ? payload.items : [];
-   if (!requestedItems.length || requestedItems.length > 50) return res.status(400).json({ success: false, message: 'Your cart is empty or contains too many items.' });
-   if (String(payload.paymentMethod || '').toLowerCase() !== 'cash on delivery') return res.status(400).json({ success: false, message: 'Only Cash on Delivery is currently available.' });
-   const items = [];
-   for (const requested of requestedItems) {
-     const product = catalogueProducts.find((entry) => String(entry.id) === String(requested.id));
-     const qty = Number(requested.qty || 1);
-     if (!product) return res.status(400).json({ success: false, message: 'A product in your cart is unavailable. Refresh the catalogue and try again.' });
-     if (!Number.isInteger(qty) || qty < 1 || qty > 50) return res.status(400).json({ success: false, message: 'Invalid product quantity.' });
-     if (!mysqlPool && Number.isFinite(Number(product.stock)) && Number(product.stock) < qty) return res.status(409).json({ success: false, message: `Not enough stock for ${product.name}.` });
-     items.push({ id: product.id, name: product.name, price: toNumber(product.price), qty, category: product.category, sellerId: 'alfalak', selectedOptions: requested.selectedOptions || {} });
-   }
-   const subtotal = Number(items.reduce((sum, item) => sum + item.price * item.qty, 0).toFixed(2));
-   // Alfalak-owned catalogue orders do not incur third-party seller commissions.
-   const commissionAmount = 0;
-   const sellerPayout = subtotal;
+    const payload = req.body || {};
+    const requestedItems = Array.isArray(payload.items) ? payload.items : [];
+    if (!requestedItems.length || requestedItems.length > 50) return res.status(400).json({ success: false, message: 'Your cart is empty or contains too many items.' });
+    if (String(payload.paymentMethod || '').toLowerCase() !== 'cash on delivery') return res.status(400).json({ success: false, message: 'Only Cash on Delivery is currently available.' });
 
-   const order = serializeOrderPayload({
-     ...payload,
-     userId: req.auth.userId,
-     paymentMethod: 'Cash on Delivery',
-     status: 'pending',
-     items,
-     subtotal,
-     commissionAmount,
-     sellerPayout,
-     orderCode: `ALF-${Date.now().toString().slice(-6)}`,
-     status: 'pending',
-     trackingHistory: [{
-       status: 'pending',
-       label: 'pending',
-       timestamp: new Date().toISOString()
-     }],
-     createdAt: new Date().toISOString()
-   });
+    const items = [];
+    const commissionBySeller = new Map();
+    for (const requested of requestedItems) {
+      const qty = Number(requested.qty || 1);
+      if (!Number.isInteger(qty) || qty < 1 || qty > 50) return res.status(400).json({ success: false, message: 'Invalid product quantity.' });
+      const sellerRequested = requested.sellerId !== undefined && String(requested.sellerId) !== 'alfalak';
+      if (!sellerRequested) {
+        const product = catalogueProducts.find((entry) => String(entry.id) === String(requested.id));
+        if (!product) return res.status(400).json({ success: false, message: 'An Alfalak product is unavailable. Refresh the catalogue and try again.' });
+        if (!mysqlPool && Number.isFinite(Number(product.stock)) && Number(product.stock) < qty) return res.status(409).json({ success: false, message: `Not enough stock for ${product.name}.` });
+        items.push({ id: product.id, name: product.name, price: toNumber(product.price), qty, category: product.category, sellerId: 'alfalak', selectedOptions: requested.selectedOptions || {} });
+      } else {
+        if (!mysqlPool) {
+          const store = readStore();
+          const product = (store.products || []).find((entry) => String(entry.id) === String(requested.id) && String(entry.sellerId) === String(requested.sellerId) && String(entry.status).toLowerCase() === 'published');
+          if (!product) return res.status(400).json({ success: false, message: 'A marketplace seller product is unavailable.' });
+          if (Number(product.stock) < qty) return res.status(409).json({ success: false, message: `Not enough stock for ${product.name}.` });
+          const seller = (store.sellers || []).find((entry) => String(entry.id) === String(product.sellerId));
+          const rate = Math.max(0, Math.min(100, toNumber(seller?.commissionRate, 10)));
+          items.push({ id: product.id, name: product.name, price: toNumber(product.price), qty, category: product.category, sellerId: String(product.sellerId), selectedOptions: requested.selectedOptions || {} });
+          const amount = Number((toNumber(product.price) * qty * rate / 100).toFixed(2));
+          const current = commissionBySeller.get(String(product.sellerId)) || { amount: 0, rate };
+          current.amount = Number((current.amount + amount).toFixed(2));
+          commissionBySeller.set(String(product.sellerId), current);
+        } else {
+          const [rows] = await mysqlPool.execute(
+            "SELECT p.id, p.sellerId, p.name, p.category, p.price, p.stock, s.commissionRate FROM products p JOIN sellers s ON s.id = p.sellerId WHERE p.id = ? AND p.sellerId = ? AND p.status = 'published' AND s.status = 'active' LIMIT 1",
+            [requested.id, requested.sellerId]
+          );
+          if (!rows.length) return res.status(400).json({ success: false, message: 'A marketplace seller product is unavailable.' });
+          const product = rows[0];
+          items.push({ id: product.id, name: product.name, price: toNumber(product.price), qty, category: product.category, sellerId: String(product.sellerId), selectedOptions: requested.selectedOptions || {} });
+          const rate = Math.max(0, Math.min(100, toNumber(product.commissionRate, 10)));
+          const amount = Number((toNumber(product.price) * qty * rate / 100).toFixed(2));
+          const current = commissionBySeller.get(String(product.sellerId)) || { amount: 0, rate };
+          current.amount = Number((current.amount + amount).toFixed(2));
+          commissionBySeller.set(String(product.sellerId), current);
+        }
+      }
+    }
 
-   if (mysqlPool) {
-     const connection = await mysqlPool.getConnection();
-     try {
-       await connection.beginTransaction();
-       for (const item of items) {
-         const [stockRows] = await connection.execute('SELECT stock FROM catalogue_inventory WHERE productId = ? FOR UPDATE', [String(item.id)]);
-         if (!stockRows.length || Number(stockRows[0].stock) < item.qty) {
-           await connection.rollback();
-           return res.status(409).json({ success: false, message: `Not enough stock for ${item.name}.` });
-         }
-         await connection.execute('UPDATE catalogue_inventory SET stock = stock - ? WHERE productId = ?', [item.qty, String(item.id)]);
-       }
-       await connection.execute(
-         'INSERT INTO orders (orderCode, userId, trackingHistory, customerName, customerPhone, customerAddress, paymentMethod, items, subtotal, commissionAmount, sellerPayout, status, createdAt) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NOW())',
-         [order.orderCode, String(order.userId), JSON.stringify(order.trackingHistory || []), order.customerName, order.customerPhone, order.customerAddress, order.paymentMethod, JSON.stringify(order.items), order.subtotal, order.commissionAmount, order.sellerPayout, order.status]
-       );
-       await connection.commit();
-       return res.json({ success: true, order });
-     } catch (databaseError) {
-       await connection.rollback();
-       throw databaseError;
-     } finally {
-       connection.release();
-     }
-   }
+    const subtotal = Number(items.reduce((sum, item) => sum + item.price * item.qty, 0).toFixed(2));
+    const commissionAmount = Number(Array.from(commissionBySeller.values()).reduce((sum, entry) => sum + entry.amount, 0).toFixed(2));
+    const sellerPayout = Number((subtotal - commissionAmount).toFixed(2));
+    const order = serializeOrderPayload({
+      ...payload, userId: req.auth.userId, paymentMethod: 'Cash on Delivery', status: 'pending',
+      items, subtotal, commissionAmount, sellerPayout,
+      orderCode: `ALF-${Date.now().toString().slice(-6)}`,
+      trackingHistory: [{ status: 'pending', label: 'pending', timestamp: new Date().toISOString() }],
+      createdAt: new Date().toISOString()
+    });
 
-   const store = readStore();
-   store.orders = [order, ...(store.orders || [])].slice(0, 100);
-   store.commissions = [{
-     id: `comm-${Date.now()}`,
-     sellerId: 'storefront',
-     orderId: order.id,
-     amount: order.commissionAmount,
-     rate: 10,
-     status: 'pending',
-     createdAt: new Date().toISOString()
-   }, ...(store.commissions || [])].slice(0, 100);
-   writeStore(store);
-   return res.json({ success: true, order });
+    if (mysqlPool) {
+      const connection = await mysqlPool.getConnection();
+      try {
+        await connection.beginTransaction();
+        for (const item of items) {
+          if (item.sellerId === 'alfalak') {
+            const [stockRows] = await connection.execute('SELECT stock FROM catalogue_inventory WHERE productId = ? FOR UPDATE', [String(item.id)]);
+            if (!stockRows.length || Number(stockRows[0].stock) < item.qty) {
+              await connection.rollback();
+              return res.status(409).json({ success: false, message: `Not enough stock for ${item.name}.` });
+            }
+            await connection.execute('UPDATE catalogue_inventory SET stock = stock - ? WHERE productId = ?', [item.qty, String(item.id)]);
+          } else {
+            const [stockRows] = await connection.execute(
+              "SELECT stock FROM products WHERE id = ? AND sellerId = ? AND status = 'published' FOR UPDATE",
+              [item.id, item.sellerId]
+            );
+            if (!stockRows.length || Number(stockRows[0].stock) < item.qty) {
+              await connection.rollback();
+              return res.status(409).json({ success: false, message: `Not enough stock for ${item.name}.` });
+            }
+            await connection.execute('UPDATE products SET stock = stock - ? WHERE id = ? AND sellerId = ?', [item.qty, item.id, item.sellerId]);
+          }
+        }
+        const [inserted] = await connection.execute(
+          'INSERT INTO orders (orderCode, userId, trackingHistory, customerName, customerPhone, customerAddress, paymentMethod, items, subtotal, commissionAmount, sellerPayout, status, createdAt) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NOW())',
+          [order.orderCode, String(order.userId), JSON.stringify(order.trackingHistory || []), order.customerName, order.customerPhone, order.customerAddress, order.paymentMethod, JSON.stringify(order.items), order.subtotal, order.commissionAmount, order.sellerPayout, order.status]
+        );
+        for (const [sellerId, commission] of commissionBySeller.entries()) {
+          await connection.execute(
+            "INSERT INTO commissions (sellerId, orderId, amount, rate, status, createdAt) VALUES (?, ?, ?, ?, 'pending', NOW())",
+            [sellerId, inserted.insertId, commission.amount, commission.rate]
+          );
+        }
+        await connection.commit();
+        order.id = inserted.insertId;
+        return res.status(201).json({ success: true, order });
+      } catch (databaseError) {
+        await connection.rollback();
+        throw databaseError;
+      } finally {
+        connection.release();
+      }
+    }
+
+    const store = readStore();
+    for (const item of items) {
+      if (item.sellerId !== 'alfalak') {
+        const product = (store.products || []).find((entry) => String(entry.id) === String(item.id));
+        if (product) product.stock = Math.max(0, Number(product.stock) - item.qty);
+      }
+    }
+    store.orders = [order, ...(store.orders || [])].slice(0, 100);
+    for (const [sellerId, commission] of commissionBySeller.entries()) {
+      store.commissions = [{ id: `comm-${Date.now()}-${sellerId}`, sellerId, orderId: order.id, amount: commission.amount, rate: commission.rate, status: 'pending', createdAt: new Date().toISOString() }, ...(store.commissions || [])];
+    }
+    writeStore(store);
+    return res.status(201).json({ success: true, order });
   } catch (error) {
-   res.status(500).json({ success: false, message: 'Unable to save order', error: error.message });
+    return res.status(500).json({ success: false, message: 'Unable to save order', error: error.message });
   }
 });
 
