@@ -343,7 +343,10 @@ app.use('/api/dashboard/summary', requireRole('admin'));
 app.use('/api/seller/applications', requireRole('admin'));
 app.use('/api/sellers', requireRole('admin'));
 app.use('/api/order-tracking', requireRole('admin'));
-app.use('/api/products', (req, res, next) => req.method === 'GET' ? next() : requireRole('admin')(req, res, next));
+app.use('/api/products', (req, res, next) => {
+  if (req.method === 'GET') return next();
+  return requireRole('admin', 'seller')(req, res, next);
+});
 app.use('/api/orders', (req, res, next) => {
   if (req.method === 'GET' && req.path.startsWith('/history/')) return requireAuth(req, res, () => {
     const requested = decodeURIComponent(req.path.slice('/history/'.length)).toLowerCase();
@@ -407,15 +410,12 @@ app.post('/api/register', async (req, res) => {
      );
 
      const user = {
-       id: result.insertId,
-       name,
-       email,
-       phone,
-       role,
-       sellerId: payload.sellerId || (role === 'seller' ? `seller-${Date.now()}` : ''),
-       status: 'active',
-       createdAt: new Date().toISOString()
+       id: result.insertId, name, email, phone, role, sellerId: '',
+       status: 'active', createdAt: new Date().toISOString()
      };
+     const token = signSession({ userId: user.id, role: user.role, sellerId: '', email: user.email, phone: user.phone, exp: Date.now() + SESSION_TTL_MS });
+     const secure = process.env.NODE_ENV === 'production' ? '; Secure' : '';
+     res.setHeader('Set-Cookie', `alfalak_session=${encodeURIComponent(token)}; HttpOnly; SameSite=Lax; Path=/; Max-Age=${Math.floor(SESSION_TTL_MS / 1000)}${secure}`);
      return res.status(201).json({ success: true, user: sanitizeUser(user), message: 'Registration successful.' });
    }
 
@@ -438,6 +438,9 @@ app.post('/api/register', async (req, res) => {
    };
    store.users = [user, ...(store.users || [])];
    writeStore(store);
+   const token = signSession({ userId: user.id, role: user.role, sellerId: '', email: user.email, phone: user.phone, exp: Date.now() + SESSION_TTL_MS });
+   const secure = process.env.NODE_ENV === 'production' ? '; Secure' : '';
+   res.setHeader('Set-Cookie', `alfalak_session=${encodeURIComponent(token)}; HttpOnly; SameSite=Lax; Path=/; Max-Age=${Math.floor(SESSION_TTL_MS / 1000)}${secure}`);
    return res.status(201).json({ success: true, user: sanitizeUser(user), message: 'Registration successful.' });
  } catch (error) {
    return res.status(500).json({ success: false, message: 'Unable to complete registration.', error: error.message });
@@ -916,61 +919,65 @@ app.get('/api/order-tracking', async (req, res) => {
 
 app.delete('/api/products/:id', async (req, res) => {
   try {
-   const { id } = req.params;
-   const store = readStore();
-   const existingProducts = store.products || [];
-   const product = existingProducts.find((item) => String(item.id) === String(id));
-
-   if (!product) {
-     return res.status(404).json({ success: false, message: 'Product not found.' });
-   }
-
-   store.products = existingProducts.filter((item) => String(item.id) !== String(id));
-   writeStore(store);
-   return res.json({ success: true, message: 'Product deleted successfully.' });
+    const { id } = req.params;
+    if (mysqlPool) {
+      const [rows] = await mysqlPool.execute('SELECT id, sellerId FROM products WHERE id = ? LIMIT 1', [id]);
+      if (!rows.length) return res.status(404).json({ success: false, message: 'Product not found.' });
+      if (req.auth.role !== 'admin' && String(rows[0].sellerId) !== String(req.auth.sellerId)) {
+        return res.status(403).json({ success: false, message: 'You can only delete your own products.' });
+      }
+      await mysqlPool.execute('DELETE FROM products WHERE id = ?', [id]);
+      return res.json({ success: true, message: 'Product deleted successfully.' });
+    }
+    const store = readStore();
+    const product = (store.products || []).find((item) => String(item.id) === String(id));
+    if (!product) return res.status(404).json({ success: false, message: 'Product not found.' });
+    if (req.auth.role !== 'admin' && String(product.sellerId) !== String(req.auth.sellerId)) {
+      return res.status(403).json({ success: false, message: 'You can only delete your own products.' });
+    }
+    store.products = (store.products || []).filter((item) => String(item.id) !== String(id));
+    writeStore(store);
+    return res.json({ success: true, message: 'Product deleted successfully.' });
   } catch (error) {
-   return res.status(500).json({ success: false, message: 'Unable to delete product.', error: error.message });
+    return res.status(500).json({ success: false, message: 'Unable to delete product.', error: error.message });
   }
 });
 
 app.post('/api/products', async (req, res) => {
   try {
-   const payload = req.body || {};
-   const name = (payload.name || '').trim();
-   const sellerId = payload.sellerId || 'marketplace';
-   if (!name) {
-     return res.status(400).json({ success: false, message: 'Product name is required.' });
-   }
-
-   const product = {
-     id: `prod-${Date.now()}`,
-     sellerId,
-     name,
-     sku: payload.sku || `SKU-${Date.now()}`,
-     category: payload.category || 'general',
-     price: toNumber(payload.price, 0),
-     stock: toNumber(payload.stock, 0),
-     image: payload.image || '',
-     status: payload.status || 'pending',
-     approved: payload.status === 'approved',
-     createdAt: new Date().toISOString()
-   };
-
-   if (mysqlPool) {
-     const [result] = await mysqlPool.execute(
-       'INSERT INTO products (sellerId, name, sku, category, price, stock, image, status, createdAt) VALUES (?, ?, ?, ?, ?, ?, ?, ?, NOW())',
-       [sellerId, product.name, product.sku, product.category, product.price, product.stock, product.image, product.status]
-     );
-     product.id = result.insertId;
-     return res.status(201).json({ success: true, product });
-   }
-
-   const store = readStore();
-   store.products = [product, ...(store.products || [])];
-   writeStore(store);
-   return res.status(201).json({ success: true, product });
+    const payload = req.body || {};
+    const name = String(payload.name || '').trim();
+    const price = toNumber(payload.price, -1);
+    const stock = toNumber(payload.stock, -1);
+    if (!name) return res.status(400).json({ success: false, message: 'Product name is required.' });
+    if (!Number.isFinite(price) || price <= 0 || !Number.isInteger(stock) || stock < 0) {
+      return res.status(400).json({ success: false, message: 'Enter a valid positive price and non-negative whole-number stock.' });
+    }
+    if (req.auth.role === 'seller' && !req.auth.sellerId) {
+      return res.status(403).json({ success: false, message: 'Your seller account is not linked to an active seller profile.' });
+    }
+    const sellerId = req.auth.role === 'admin' ? String(payload.sellerId || 'alfalak') : String(req.auth.sellerId);
+    const product = {
+      sellerId, name, sku: String(payload.sku || `SKU-${crypto.randomUUID().slice(0, 8).toUpperCase()}`),
+      category: String(payload.category || 'general'), price, stock,
+      image: String(payload.image || ''), status: req.auth.role === 'admin' ? 'published' : 'pending',
+      createdAt: new Date().toISOString()
+    };
+    if (mysqlPool) {
+      const [result] = await mysqlPool.execute(
+        'INSERT INTO products (sellerId, name, sku, category, price, stock, image, status, createdAt) VALUES (?, ?, ?, ?, ?, ?, ?, ?, NOW())',
+        [sellerId, product.name, product.sku, product.category, product.price, product.stock, product.image, product.status]
+      );
+      product.id = result.insertId;
+    } else {
+      product.id = `prod-${Date.now()}-${crypto.randomUUID().slice(0, 6)}`;
+      const store = readStore();
+      store.products = [product, ...(store.products || [])];
+      writeStore(store);
+    }
+    return res.status(201).json({ success: true, product });
   } catch (error) {
-   res.status(500).json({ success: false, message: 'Unable to create product', error: error.message });
+    return res.status(500).json({ success: false, message: 'Unable to create product', error: error.message });
   }
 });
 
