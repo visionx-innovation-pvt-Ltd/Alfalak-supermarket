@@ -20,7 +20,7 @@ let countdownInterval;
 let isDark = localStorage.getItem('alfalak_dark') === 'true';
 let currentLanguage = localStorage.getItem('alfalak_lang') || 'en';
 let flashSaleMode = false;
-let selectedPaymentMethod = 'Visa';
+let selectedPaymentMethod = 'Cash on Delivery';
 let selectedProductOptions = {};
 
 function getProductOptions(product) {
@@ -1917,7 +1917,11 @@ async function checkout() {
     return;
   }
 
-  selectedPaymentMethod = orderDetails.paymentMethod || selectedPaymentMethod;
+  selectedPaymentMethod = orderDetails.paymentMethod || 'Cash on Delivery';
+  if (selectedPaymentMethod !== 'Cash on Delivery') {
+    showToast('Online card payments are not available yet. Please choose Cash on Delivery.', 'warning');
+    return;
+  }
   const customerName = orderDetails.name;
   const customerPhone = orderDetails.phone;
   const customerAddress = orderDetails.address;
@@ -1926,7 +1930,7 @@ async function checkout() {
   const orderSummary = {
     id: `ALF-${Date.now()}`,
     createdAt: new Date().toISOString(),
-    status: selectedPaymentMethod === 'Cash on Delivery' ? 'Pending' : 'Completed',
+    status: 'Pending',
     paymentMethod: selectedPaymentMethod,
     customerName,
     customerPhone,
