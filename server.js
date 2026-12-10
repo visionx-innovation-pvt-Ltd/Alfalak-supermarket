@@ -657,13 +657,20 @@ app.get('/api/orders/history/:userId', async (req, res) => {
  try {
    const { userId } = req.params;
    if (mysqlPool) {
-     const filters = [];
-     const values = [];
-     if (req.auth.userId) { filters.push('userId = ?'); values.push(req.auth.userId); }
-     if (req.auth.phone) { filters.push('customerPhone = ?'); values.push(req.auth.phone); }
-     if (req.auth.email) { filters.push('customerEmail = ?'); values.push(req.auth.email); }
+     let where;
+     let values;
+     if (req.auth.userId) {
+       where = 'userId = ?';
+       values = [req.auth.userId];
+     } else {
+       const guestFilters = [];
+       values = [];
+       if (req.auth.phone) { guestFilters.push('customerPhone = ?'); values.push(req.auth.phone); }
+       if (req.auth.email) { guestFilters.push('customerEmail = ?'); values.push(req.auth.email); }
+       where = '(userId IS NULL AND (' + guestFilters.join(' OR ') + '))';
+     }
      const [rows] = await mysqlPool.query(
-       'SELECT * FROM orders WHERE ' + filters.join(' OR ') + ' ORDER BY createdAt DESC',
+       'SELECT * FROM orders WHERE ' + where + ' ORDER BY createdAt DESC',
        values
      );
      return res.json(rows.map((order) => ({ ...order, items: typeof order.items === 'string' ? JSON.parse(order.items) : order.items, trackingHistory: typeof order.trackingHistory === 'string' ? JSON.parse(order.trackingHistory) : order.trackingHistory || [] })));
@@ -733,7 +740,10 @@ app.get('/api/orders/:id/tracking', async (req, res) => {
      order = (store.orders || []).find((entry) => String(entry.id) === String(id) || String(entry.orderCode || '') === String(id));
    }
    if (!order) return res.status(404).json({ success: false, message: 'Order not found.' });
-   if (req.auth?.role !== 'admin' && ![req.auth?.userId, req.auth?.phone, req.auth?.email].some((value) => value && [order.userId, order.customerPhone, order.customerEmail].some((owner) => String(owner || '').toLowerCase() === String(value).toLowerCase()))) {
+   const ownsOrder = order.userId
+     ? String(req.auth?.userId || '') === String(order.userId)
+     : [req.auth?.phone, req.auth?.email].some((value) => value && [order.customerPhone, order.customerEmail].some((owner) => String(owner || '').toLowerCase() === String(value).toLowerCase()));
+   if (req.auth?.role !== 'admin' && !ownsOrder) {
      return res.status(403).json({ success: false, message: 'You can only track your own orders.' });
    }
 
