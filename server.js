@@ -962,11 +962,10 @@ app.post('/api/sellers', async (req, res) => {
 app.get('/api/products', async (req, res) => {
   try {
    if (mysqlPool) {
-     const [rows] = await mysqlPool.query('SELECT * FROM products ORDER BY createdAt DESC');
+     const [rows] = await mysqlPool.query("SELECT * FROM products WHERE status = 'published' ORDER BY createdAt DESC");
      return res.json(rows);
    }
-
-   return res.json((readStore().products || []));
+   return res.json((readStore().products || []).filter((product) => String(product.status || '').toLowerCase() === 'published'));
   } catch (error) {
    res.status(500).json({ success: false, message: 'Unable to load products', error: error.message });
   }
