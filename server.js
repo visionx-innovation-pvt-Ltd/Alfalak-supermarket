@@ -88,63 +88,26 @@ function writeStore(store) {
 }
 
 async function ensureSeedAccounts() {
-  const store = readStore();
-  const users = Array.isArray(store.users) ? store.users : [];
-  const existing = new Set(users.map((user) => String(user.email || '').toLowerCase()));
-
-  const seededUsers = [];
-  const seedList = [
-    {
-      email: 'admin@alfalak.com',
-      name: 'Admin User',
-      phone: '+966500000001',
-      password: 'admin123',
-      role: 'admin',
-      status: 'active',
-      sellerId: 'admin'
-    },
-    {
-      email: 'seller@alfalak.com',
-      name: 'Seller Manager',
-      phone: '+966500000002',
-      password: 'seller123',
-      role: 'seller',
-      status: 'active',
-      sellerId: 'seller-demo'
-    }
-  ];
-
-  for (const seed of seedList) {
-    if (!existing.has(String(seed.email).toLowerCase())) {
-      const passwordHash = await bcrypt.hash(seed.password, 10);
-      seededUsers.push({
-        id: seed.role === 'admin' ? 'admin-alfalak' : 'seller-demo',
-        name: seed.name,
-        email: seed.email,
-        phone: seed.phone,
-        passwordHash,
-        role: seed.role,
-        sellerId: seed.sellerId,
-        status: seed.status,
-        createdAt: new Date().toISOString()
-      });
-      existing.add(String(seed.email).toLowerCase());
-    }
+  // Never ship predictable demo credentials. Provision the first administrator through deployment secrets.
+  const email = String(process.env.ALFALAK_ADMIN_EMAIL || '').trim().toLowerCase();
+  const password = String(process.env.ALFALAK_ADMIN_PASSWORD || '');
+  if (!email || password.length < 12) {
+    if (process.env.NODE_ENV === 'production') throw new Error('Set ALFALAK_ADMIN_EMAIL and an ALFALAK_ADMIN_PASSWORD of at least 12 characters.');
+    return;
   }
-
-  if (seededUsers.length) {
-    store.users = [...seededUsers, ...users];
+  const [rows] = mysqlPool
+    ? await mysqlPool.query('SELECT id FROM users WHERE email = ? LIMIT 1', [email])
+    : [readStore().users.filter((user) => String(user.email || '').toLowerCase() === email)];
+  if (rows.length) return;
+  const passwordHash = await bcrypt.hash(password, 12);
+  const user = { name: 'Alfalak Administrator', email, phone: '', passwordHash, role: 'admin', status: 'active', createdAt: new Date().toISOString() };
+  if (mysqlPool) {
+    await mysqlPool.execute('INSERT INTO users (name, email, phone, passwordHash, role, status, createdAt) VALUES (?, ?, ?, ?, ?, ?, NOW())', [user.name, user.email, user.phone, user.passwordHash, user.role, user.status]);
+  } else {
+    const store = readStore();
+    store.users = [{ ...user, id: 'admin-' + crypto.randomUUID() }, ...(store.users || [])];
+    writeStore(store);
   }
-
-  const sellerUser = (store.users || []).find((user) => String(user.email || '').toLowerCase() === 'seller@alfalak.com');
-  if (sellerUser && !((store.sellers || []).some((seller) => String(seller.email || '').toLowerCase() === 'seller@alfalak.com' || String(seller.id || '').toLowerCase() === String(sellerUser.sellerId || sellerUser.id || 'seller-demo').toLowerCase()))) {
-    const seededSeller = getSeedSellerRecordFromUser(sellerUser);
-    if (seededSeller) {
-      store.sellers = [seededSeller, ...(store.sellers || [])];
-    }
-  }
-
-  writeStore(store);
 }
 
 function toNumber(value, fallback = 0) {
@@ -266,7 +229,9 @@ async function initDatabase() {
    console.log('MySQL marketplace tables ready.');
    return mysqlPool;
   } catch (error) {
-   console.warn('MySQL unavailable, falling back to local JSON storage:', error.message);
+   console.error('MySQL initialization failed:', error.message);
+   if (process.env.NODE_ENV === 'production') throw error;
+   console.warn('Using local JSON storage for development only.');
    return null;
   }
 }
@@ -1146,6 +1111,7 @@ app.get('/order-tracking', (req, res) => {
 const port = process.env.PORT || 3000;
 (async () => {
   await initDatabase();
+  if (process.env.NODE_ENV === 'production' && !mysqlPool) throw new Error('A persistent MySQL database is required in production.');
   await ensureSeedAccounts();
   app.listen(port, () => {
    console.log(`Alfalak marketplace server running at http://localhost:${port}`);
