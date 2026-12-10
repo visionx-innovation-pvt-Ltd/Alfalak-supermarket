@@ -270,11 +270,10 @@
             </div>
             <div class="auth-input-group">
               <label for="authRole">Account Type</label>
-              <select id="authRole">
-                <option value="customer">Customer</option>
-                <option value="seller">Seller</option>
-                <option value="admin">Admin</option>
+              <select id="authRole" disabled aria-label="Account type">
+                <option value="customer" selected>Customer</option>
               </select>
+              <small>Seller accounts are activated only after Alfalak approval. Administrator accounts are created privately.</small>
             </div>
             <div class="auth-input-group">
               <label for="authPasswordRegister">Password</label>
