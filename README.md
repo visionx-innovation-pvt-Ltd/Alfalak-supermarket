@@ -48,7 +48,7 @@ Security hardening already present includes customer-only public registration, s
 
 1. Seller applications, approval, account activation, profile, and seller-owned product permissions are not consistently persisted and enforced through MySQL.
 2. Hybrid checkout currently resolves products only from the Alfalak-owned `products.js` catalogue; seller catalogue items are not yet supported in checkout.
-3. Customer order history, tracking, order status and some admin/seller views still have JSON-store paths and are not reconciled end-to-end with MySQL.
+3. The admin order-tracking overview and some admin/seller views still use JSON-store paths; verify the newly added MySQL customer order-history, status and tracking paths with end-to-end tests.
 4. Seller-specific sub-orders, commission ledger, payouts, COD settlement, refunds and fulfilment workflows need completion and tests.
 5. Customer order ownership, role boundaries, CSRF/session behavior, stock reservation, delivery zones/fees, VAT invoices, returns policy, and privacy/terms need operator review and integration testing.
 6. Git history still contains the deleted legacy `marketplace.json` blob. Rotate any credentials that may have been present; history cleanup requires a coordinated backup and contributor freeze.
