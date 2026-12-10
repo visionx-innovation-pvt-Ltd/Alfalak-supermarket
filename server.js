@@ -388,7 +388,7 @@ app.post('/api/register', async (req, res) => {
      const passwordHash = await bcrypt.hash(password, 10);
      const [result] = await mysqlPool.execute(
        'INSERT INTO users (name, email, phone, passwordHash, role, status, createdAt) VALUES (?, ?, ?, ?, ?, ?, NOW())',
-       [name, email, phone, passwordHash, payload.role || 'customer', 'active']
+       [name, email, phone, passwordHash, role, 'active']
      );
 
      const user = {
@@ -462,12 +462,6 @@ app.post('/api/login', async (req, res) => {
 
    if (String(user.status || 'active').toLowerCase() !== 'active') return res.status(403).json({ success: false, message: 'This account is not active.' });
    const safeUser = sanitizeUser(user);
-   if (String(safeUser.email || '').toLowerCase() === 'seller@alfalak.com') {
-     safeUser.sellerId = 'seller-demo';
-   }
-   if (String(safeUser.email || '').toLowerCase() === 'admin@alfalak.com') {
-     safeUser.role = 'admin';
-   }
    const token = signSession({ userId: safeUser.id, role: safeUser.role || 'customer', sellerId: safeUser.sellerId || '', email: safeUser.email || '', phone: safeUser.phone || '', exp: Date.now() + SESSION_TTL_MS });
    const secure = process.env.NODE_ENV === 'production' ? '; Secure' : '';
    res.setHeader('Set-Cookie', `alfalak_session=${encodeURIComponent(token)}; HttpOnly; SameSite=Lax; Path=/; Max-Age=${Math.floor(SESSION_TTL_MS / 1000)}${secure}`);
