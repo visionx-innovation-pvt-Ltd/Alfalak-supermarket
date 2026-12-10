@@ -1952,33 +1952,34 @@ async function checkout() {
     total: orderTotal
   };
 
-  saveOrderToHistory(orderSummary);
-
-  // Award Credit Points: 5 points for every 1000 SAR spent
-  if (orderTotal >= 1000) {
-    const pointsEarned = Math.floor(orderTotal / 1000) * 5;
-    if (pointsEarned > 0) {
-      const activeMember = getActiveMembership();
-      if (activeMember) {
-        activeMember.creditPoints = (activeMember.creditPoints || 0) + pointsEarned;
-        saveOrUpdateMembership(activeMember);
-        setTimeout(() => {
-          showToast(`🌟 Bonus! Earned +${pointsEarned} Credit Points on your 1,000+ SAR order!`, 'success');
-        }, 1500);
-      }
-    }
+  let savedOrder;
+  try {
+    const response = await fetch('/api/orders', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      credentials: 'same-origin',
+      body: JSON.stringify(orderSummary)
+    });
+    const result = await response.json();
+    if (!response.ok || !result.success) throw new Error(result.message || 'Unable to place your order.');
+    savedOrder = { ...orderSummary, ...(result.order || {}), total: result.order?.subtotal ?? orderTotal };
+  } catch (error) {
+    console.error('Order could not be saved:', error);
+    showToast(error.message || 'Order could not be placed. Please try again.', 'error');
+    return;
   }
 
-  try {
-    if (typeof fetch === 'function') {
-      await fetch('/api/orders', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(orderSummary)
-      });
+  saveOrderToHistory(savedOrder);
+
+  // Award loyalty points only after the server confirms the order.
+  if (orderTotal >= 1000) {
+    const pointsEarned = Math.floor(orderTotal / 1000) * 5;
+    const activeMember = getActiveMembership();
+    if (pointsEarned > 0 && activeMember) {
+      activeMember.creditPoints = (activeMember.creditPoints || 0) + pointsEarned;
+      saveOrUpdateMembership(activeMember);
+      setTimeout(() => showToast(`🌟 Bonus! Earned +${pointsEarned} Credit Points on your 1,000+ SAR order!`, 'success'), 1500);
     }
-  } catch (error) {
-    console.error('Unable to sync order to server:', error);
   }
 
   cart = [];
