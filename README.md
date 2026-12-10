@@ -12,7 +12,7 @@ Responsive Alfalak storefront and Node.js/Express API for the Saudi market. The 
 
 ## Local development
 
-1. Install Node.js 20 or later.
+1. Install Node.js 24 or later.
 2. Run `npm install`.
 3. Copy `.env.example` to `.env` and configure a local database, or leave `NODE_ENV` unset to use the development JSON store.
 4. Run `npm start`.
