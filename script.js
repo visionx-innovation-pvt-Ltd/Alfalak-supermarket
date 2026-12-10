@@ -2249,7 +2249,7 @@ async function registerUser() {
   const email = document.getElementById('authEmail').value.trim();
   const phone = document.getElementById('authPhone').value.trim();
   const password = document.getElementById('authPasswordRegister').value;
-  const role = document.getElementById('authRole')?.value || 'customer';
+  // Public sign-up always creates a customer account. Sellers must apply and be approved.
 
   if (!name) {
     showToast('Please enter your full name.', 'warning');
@@ -2268,14 +2268,14 @@ async function registerUser() {
     const response = await fetch('/api/register', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ name, email, phone, password, role, sellerId: role === 'seller' ? `seller-${Date.now()}` : '' }),
+      body: JSON.stringify({ name, email, phone, password }),
     });
     const data = await response.json();
     if (!response.ok) {
       showToast(data.message || 'Registration failed.', 'error');
       return;
     }
-    const user = { ...data.user, sellerId: data.user?.sellerId || (role === 'seller' ? `seller-${Date.now()}` : ''), role: data.user?.role || role };
+    const user = { ...data.user, role: data.user?.role || 'customer' };
     localStorage.setItem('alfalak_user', JSON.stringify(user));
     applyUserState(user);
     showToast('✅ Registered successfully! Welcome to Alfalak.', 'success');
