@@ -2,12 +2,12 @@ name: Node.js checks
 
 on:
   push:
-    branches: [main, alfalak-production-ready]
+    branches: [main, alfalak-production-ready, alfalak-launch-release]
   pull_request:
     branches: [main]
 
 jobs:
-  syntax:
+  verify:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
@@ -18,3 +18,5 @@ jobs:
       - run: node --check server.js
       - run: node --check script.js
       - run: npm audit --audit-level=high
+      - name: Build production container
+        run: docker build --tag alfalak-supermarket:ci .
