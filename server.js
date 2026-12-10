@@ -313,10 +313,12 @@ function getUserSearchValue(payload) {
 }
 
 const allowedOrigins = String(process.env.ALLOWED_ORIGINS || '').split(',').map((value) => value.trim()).filter(Boolean);
-if (allowedOrigins.length) app.use(cors({ origin: allowedOrigins, credentials: true }));
+if (allowedOrigins.length) app.use(cors({ origin: (origin, callback) => callback(null, !origin || allowedOrigins.includes(origin)), credentials: true }));
 app.set('trust proxy', process.env.TRUST_PROXY === 'true' ? 1 : false);
 app.use(helmet({ contentSecurityPolicy: false, crossOriginEmbedderPolicy: false, crossOriginResourcePolicy: false }));
-app.use(express.json({ limit: '2mb' }));
+app.use(express.json({ limit: '2mb', verify: (req, res, buffer) => {
+  if (req.originalUrl.startsWith('/api/payments/webhook')) req.rawBody = Buffer.from(buffer);
+} }));
 const apiLimiter = rateLimit({ windowMs: 15 * 60 * 1000, limit: 300, standardHeaders: 'draft-7', legacyHeaders: false });
 const authLimiter = rateLimit({ windowMs: 15 * 60 * 1000, limit: 10, standardHeaders: 'draft-7', legacyHeaders: false });
 app.use('/api/', apiLimiter);
@@ -1073,7 +1075,7 @@ app.post('/api/payments/create', (req, res) => {
 
 app.post('/api/payments/webhook', (req, res) => {
   try {
-   const rawBody = typeof req.body === 'string' ? req.body : JSON.stringify(req.body || {});
+   const rawBody = req.rawBody ? req.rawBody.toString('utf8') : (typeof req.body === 'string' ? req.body : JSON.stringify(req.body || {}));
    const signature = req.get('x-moyasar-signature') || req.get('X-Moyasar-Signature') || req.get('x-signature') || '';
    const webhookSecret = process.env.MOYASAR_WEBHOOK_SECRET || '';
    if (!signature || !webhookSecret) return res.status(401).json({ success: false, message: 'Webhook signature and secret are required.' });
