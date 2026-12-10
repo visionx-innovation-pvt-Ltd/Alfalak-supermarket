@@ -29,6 +29,7 @@ const defaultStore = {
 
 const dbConfig = {
   host: process.env.DB_HOST || process.env.MYSQL_HOST || 'localhost',
+  socketPath: process.env.DB_SOCKET_PATH || (process.env.INSTANCE_CONNECTION_NAME ? `/cloudsql/${process.env.INSTANCE_CONNECTION_NAME}` : undefined),
   port: Number(process.env.DB_PORT || process.env.MYSQL_PORT || 3306),
   user: process.env.DB_USER || process.env.MYSQL_USER || 'root',
   password: process.env.DB_PASSWORD || process.env.MYSQL_PASSWORD || '',
@@ -50,6 +51,11 @@ function signSession(payload) {
   const body = Buffer.from(JSON.stringify(payload)).toString('base64url');
   const signature = crypto.createHmac('sha256', SESSION_SECRET).update(body).digest('base64url');
   return `${body}.${signature}`;
+}
+function setSessionCookie(res, user) {
+  const token = signSession({ userId: user.id, role: user.role || 'customer', sellerId: user.sellerId || '', email: user.email || '', phone: user.phone || '', exp: Date.now() + SESSION_TTL_MS });
+  const secure = process.env.NODE_ENV === 'production' ? '; Secure' : '';
+  res.setHeader('Set-Cookie', `alfalak_session=${encodeURIComponent(token)}; HttpOnly; SameSite=Lax; Path=/; Max-Age=${Math.floor(SESSION_TTL_MS / 1000)}${secure}`);
 }
 function verifySession(token) {
   try {
@@ -365,12 +371,20 @@ app.use('/api/payments/webhook', express.raw({ type: 'application/json' }));
 app.use(express.static(path.join(__dirname)));
 
 app.get('/health', (req, res) => {
-  res.json({
-   status: 'ok',
-   mode: process.env.MOYASAR_MODE || 'test',
-   database: mysqlPool ? 'mysql' : 'json',
-   timestamp: new Date().toISOString()
-  });
+  res.json({ status: 'ok', timestamp: new Date().toISOString() });
+});
+
+app.get('/ready', async (req, res) => {
+  try {
+    if (!mysqlPool) {
+      if (process.env.NODE_ENV === 'production') return res.status(503).json({ status: 'not_ready', reason: 'database_unavailable' });
+      return res.json({ status: 'ready', database: 'development-json' });
+    }
+    await mysqlPool.query('SELECT 1');
+    return res.json({ status: 'ready', database: 'mysql' });
+  } catch (_) {
+    return res.status(503).json({ status: 'not_ready', reason: 'database_unavailable' });
+  }
 });
 
 app.post('/api/register', async (req, res) => {
@@ -416,6 +430,7 @@ app.post('/api/register', async (req, res) => {
        status: 'active',
        createdAt: new Date().toISOString()
      };
+     setSessionCookie(res, user);
      return res.status(201).json({ success: true, user: sanitizeUser(user), message: 'Registration successful.' });
    }
 
@@ -438,6 +453,7 @@ app.post('/api/register', async (req, res) => {
    };
    store.users = [user, ...(store.users || [])];
    writeStore(store);
+   setSessionCookie(res, user);
    return res.status(201).json({ success: true, user: sanitizeUser(user), message: 'Registration successful.' });
  } catch (error) {
    return res.status(500).json({ success: false, message: 'Unable to complete registration.', error: error.message });
@@ -477,9 +493,7 @@ app.post('/api/login', async (req, res) => {
 
    if (String(user.status || 'active').toLowerCase() !== 'active') return res.status(403).json({ success: false, message: 'This account is not active.' });
    const safeUser = sanitizeUser(user);
-   const token = signSession({ userId: safeUser.id, role: safeUser.role || 'customer', sellerId: safeUser.sellerId || '', email: safeUser.email || '', phone: safeUser.phone || '', exp: Date.now() + SESSION_TTL_MS });
-   const secure = process.env.NODE_ENV === 'production' ? '; Secure' : '';
-   res.setHeader('Set-Cookie', `alfalak_session=${encodeURIComponent(token)}; HttpOnly; SameSite=Lax; Path=/; Max-Age=${Math.floor(SESSION_TTL_MS / 1000)}${secure}`);
+   setSessionCookie(res, safeUser);
    return res.json({ success: true, user: safeUser, message: 'Login successful.' });
  } catch (error) {
    return res.status(500).json({ success: false, message: 'Unable to complete login.', error: error.message });
