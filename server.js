@@ -6,6 +6,7 @@ const cors = require('cors');
 const crypto = require('crypto');
 const bcrypt = require('bcryptjs');
 const mysql = require('mysql2/promise');
+const catalogueProducts = require('./products');
 const helmet = require('helmet');
 const rateLimit = require('express-rate-limit');
 
@@ -682,13 +683,27 @@ app.get('/api/orders/:id/tracking', async (req, res) => {
 app.post('/api/orders', async (req, res) => {
   try {
    const payload = req.body || {};
-   const items = Array.isArray(payload.items) ? payload.items : [];
-   const subtotal = items.reduce((sum, item) => sum + toNumber(item.price) * toNumber(item.qty || 1), 0);
-   const commissionAmount = computeCommission(subtotal);
-   const sellerPayout = Number((subtotal - commissionAmount).toFixed(2));
+   const requestedItems = Array.isArray(payload.items) ? payload.items : [];
+   if (!requestedItems.length || requestedItems.length > 50) return res.status(400).json({ success: false, message: 'Your cart is empty or contains too many items.' });
+   if (String(payload.paymentMethod || '').toLowerCase() !== 'cash on delivery') return res.status(400).json({ success: false, message: 'Only Cash on Delivery is currently available.' });
+   const items = [];
+   for (const requested of requestedItems) {
+     const product = catalogueProducts.find((entry) => String(entry.id) === String(requested.id));
+     const qty = Number(requested.qty || 1);
+     if (!product) return res.status(400).json({ success: false, message: 'A product in your cart is unavailable. Refresh the catalogue and try again.' });
+     if (!Number.isInteger(qty) || qty < 1 || qty > 50) return res.status(400).json({ success: false, message: 'Invalid product quantity.' });
+     if (Number.isFinite(Number(product.stock)) && Number(product.stock) < qty) return res.status(409).json({ success: false, message: `Not enough stock for ${product.name}.` });
+     items.push({ id: product.id, name: product.name, price: toNumber(product.price), qty, category: product.category, sellerId: 'alfalak', selectedOptions: requested.selectedOptions || {} });
+   }
+   const subtotal = Number(items.reduce((sum, item) => sum + item.price * item.qty, 0).toFixed(2));
+   // Alfalak-owned catalogue orders do not incur third-party seller commissions.
+   const commissionAmount = 0;
+   const sellerPayout = subtotal;
 
    const order = serializeOrderPayload({
      ...payload,
+     paymentMethod: 'Cash on Delivery',
+     status: 'pending',
      items,
      subtotal,
      commissionAmount,
