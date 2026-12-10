@@ -1057,8 +1057,7 @@ app.post('/api/payments/create', (req, res) => {
   if (mode === 'live') return res.status(503).json({ success: false, message: 'Live card payments are disabled until a verified Moyasar checkout integration is configured.' });
   const payload = req.body || {};
   const amount = toNumber(payload.amount || 0, 0);
-  const currency = payload.currency || 'SAR';
-  const mode = (process.env.MOYASAR_MODE || 'test').toLowerCase();
+  const currency = 'SAR';
   const paymentReference = `pay_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
 
   const response = {
